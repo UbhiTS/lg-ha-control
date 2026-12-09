@@ -3947,7 +3947,7 @@
 
     var svgVb = snap.hasGas ? '34 0 584 358' : '34 0 538 358';
     return (
-      '<svg viewBox="' + svgVb + '" width="100%" height="' + (forcedMode ? '100%' : '328') + '" style="max-width:624px;max-height:460px;">' +
+      '<svg viewBox="' + svgVb + '" width="100%" height="' + (forcedMode ? '336' : '328') + '" style="max-width:600px;">' +
         // Electric flow curves + animated dots
         drawFlowPath(pSolarGrid, solarToGrid >= thresh, '#818cf8', '2.7s') +
         drawFlowPath(pSolarBat, solarToBat >= thresh, '#34d399', '2.5s') +

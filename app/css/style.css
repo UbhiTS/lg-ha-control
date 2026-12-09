@@ -4464,8 +4464,8 @@ button, input {
 }
 
 .cockpit-col-weather {
-  -webkit-flex: 1.00;
-  flex: 1.00;
+  -webkit-flex: 1.04;
+  flex: 1.04;
   margin: 0 7px;
   padding: 20px 22px;
   border-radius: 20px;
@@ -4661,18 +4661,20 @@ button, input {
   margin-left: 10px;
 }
 
-/* Center Column: Energy Distribution + 4 Vertical Power Bars */
+/* Center Column: Energy Distribution (top) + 4 Vertical Power Bars (bottom) */
 .cockpit-col-energy {
-  -webkit-flex: 1.62;
-  flex: 1.62;
+  -webkit-flex: 1.28;
+  flex: 1.28;
   margin: 0 7px;
-  padding: 18px 18px;
+  padding: 14px 18px 16px 18px;
   border-radius: 20px;
   background: -webkit-linear-gradient(160deg, rgba(16, 22, 36, 0.94) 0%, rgba(10, 15, 26, 0.98) 100%);
   background: linear-gradient(160deg, rgba(16, 22, 36, 0.94) 0%, rgba(10, 15, 26, 0.98) 100%);
   border: 2px solid rgba(255, 255, 255, 0.08);
   display: -webkit-flex;
   display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
   -webkit-align-items: stretch;
   align-items: stretch;
   cursor: pointer;
@@ -4681,32 +4683,34 @@ button, input {
 }
 
 .ce-flow-pane {
-  -webkit-flex: 1.56;
-  flex: 1.56;
+  -webkit-flex: 1.55;
+  flex: 1.55;
   display: -webkit-flex;
   display: flex;
-  -webkit-flex-direction: column;
-  flex-direction: column;
+  -webkit-align-items: center;
+  align-items: center;
   -webkit-justify-content: center;
   justify-content: center;
-  padding-right: 10px;
-  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  min-height: 0;
 }
 
 .ce-bars-pane {
-  -webkit-flex: 0.94;
-  flex: 0.94;
-  padding-left: 12px;
+  -webkit-flex: 0.95;
+  flex: 0.95;
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: stretch;
   align-items: stretch;
+  min-height: 175px;
 }
 
 .ce-vbar-col {
   -webkit-flex: 1;
   flex: 1;
-  margin: 0 4px;
+  margin: 0 6px;
   display: -webkit-flex;
   display: flex;
   -webkit-flex-direction: column;
@@ -4716,10 +4720,10 @@ button, input {
 }
 
 .ce-vbar-val {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   color: #e2e8f0;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   white-space: nowrap;
 }
 
@@ -4736,7 +4740,7 @@ button, input {
   flex-direction: column;
   -webkit-align-items: center;
   align-items: center;
-  padding-top: 16px;
+  padding-top: 10px;
 }
 
 .ce-vbar-track.solar { background-color: rgba(120, 88, 22, 0.28); }
@@ -4746,8 +4750,8 @@ button, input {
 
 .ce-vbar-soc {
   position: absolute;
-  top: 6px;
-  padding: 2px 8px;
+  top: 5px;
+  padding: 1px 8px;
   border-radius: 10px;
   background-color: rgba(16, 185, 129, 0.24);
   border: 1px solid rgba(52, 211, 153, 0.55);
@@ -4761,7 +4765,7 @@ button, input {
   position: relative;
   z-index: 2;
   text-align: center;
-  margin-top: 16px;
+  margin-top: 14px;
 }
 
 .ce-vbar-head .mdi {
@@ -4793,8 +4797,8 @@ button, input {
 
 /* Right Column: Monthly Calendar Card */
 .cockpit-col-cal {
-  -webkit-flex: 0.84;
-  flex: 0.84;
+  -webkit-flex: 0.94;
+  flex: 0.94;
   margin: 0 7px;
   padding: 20px 20px 16px 20px;
   border-radius: 20px;
