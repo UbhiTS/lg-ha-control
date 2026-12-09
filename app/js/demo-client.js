@@ -99,6 +99,14 @@
           type: 'battery',
           stat_energy_from: 'sensor.demo_energy_battery_export',
           stat_energy_to: 'sensor.demo_energy_battery_import'
+        },
+        {
+          type: 'water',
+          stat_energy_from: 'sensor.demo_water_today'
+        },
+        {
+          type: 'gas',
+          stat_energy_from: 'sensor.demo_gas_today'
         }
       ]
     };
@@ -302,7 +310,9 @@
       ['sensor.demo_energy_grid_import', '4104.2', { friendly_name: 'Grid Import', unit_of_measurement: 'kWh', device_class: 'energy', state_class: 'total_increasing' }],
       ['sensor.demo_energy_grid_export', '6209.5', { friendly_name: 'Grid Export', unit_of_measurement: 'kWh', device_class: 'energy', state_class: 'total_increasing' }],
       ['sensor.demo_energy_battery_import', '2106.2', { friendly_name: 'Battery Charged', unit_of_measurement: 'kWh', device_class: 'energy', state_class: 'total_increasing' }],
-      ['sensor.demo_energy_battery_export', '1903.1', { friendly_name: 'Battery Discharged', unit_of_measurement: 'kWh', device_class: 'energy', state_class: 'total_increasing' }]
+      ['sensor.demo_energy_battery_export', '1903.1', { friendly_name: 'Battery Discharged', unit_of_measurement: 'kWh', device_class: 'energy', state_class: 'total_increasing' }],
+      ['sensor.demo_water_today', '42', { friendly_name: 'Home Water Today', unit_of_measurement: 'gal', device_class: 'water', state_class: 'total_increasing' }],
+      ['sensor.demo_gas_today', '1.4', { friendly_name: 'Home Gas Today', unit_of_measurement: 'CCF', device_class: 'gas', state_class: 'total_increasing' }]
     ];
     for (var ei = 0; ei < energyDefs.length; ei++) {
       var ed = energyDefs[ei];
@@ -372,7 +382,9 @@
       'sensor.demo_energy_grid_import': [{ state: 4104.2, change: 4.2 }],
       'sensor.demo_energy_grid_export': [{ state: 6209.5, change: 9.5 }],
       'sensor.demo_energy_battery_import': [{ state: 2106.2, change: 6.2 }],
-      'sensor.demo_energy_battery_export': [{ state: 1903.1, change: 3.1 }]
+      'sensor.demo_energy_battery_export': [{ state: 1903.1, change: 3.1 }],
+      'sensor.demo_water_today': [{ state: 42, change: 42 }],
+      'sensor.demo_gas_today': [{ state: 1.4, change: 1.4 }]
     };
     if (cb) { cb(null, mock); }
   };
