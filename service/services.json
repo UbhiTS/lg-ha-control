@@ -1,0 +1,9 @@
+{
+  "id": "com.ubhits.hacontrol.service",
+  "description": "Home Assistant OAuth2, QR Pairing and LAN Discovery Service",
+  "services": [
+    {
+      "name": "com.ubhits.hacontrol.service"
+    }
+  ]
+}

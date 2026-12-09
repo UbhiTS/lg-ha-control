@@ -1,0 +1,8 @@
+{
+  "name": "com.ubhits.hacontrol.service",
+  "version": "1.0.0",
+  "description": "Home Assistant OAuth2, QR Pairing & LAN Discovery Service",
+  "main": "ha_auth_service.js",
+  "author": "",
+  "license": "MIT"
+}

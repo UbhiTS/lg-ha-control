@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Home Assistant</title>
+  <link rel="stylesheet" href="vendor/mdi/css/materialdesignicons.min.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Left Floating Glass Navigation Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">
+          <img src="sidebar-logo.png" width="44" height="44" alt="Home Assistant">
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">Home Assistant</div>
+          <div id="conn-status" class="conn-status">
+            <span id="conn-dot" class="conn-dot"></span>
+            <span id="conn-label">Connecting...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="clock-card">
+        <div id="clock-display" class="clock-display">--:--</div>
+        <div id="date-display" class="date-display">---</div>
+        <div id="weather-pill" class="weather-pill hidden">
+          <i id="weather-icon" class="mdi mdi-weather-partly-cloudy"></i>
+          <span id="weather-text">--</span>
+        </div>
+      </div>
+
+      <nav id="nav-list" class="nav-list">
+        <button class="nav-item focusable" data-focus-id="nav-home" data-tab="home">
+          <span class="nav-icon"><i class="mdi mdi-home-variant"></i></span>
+          <span class="nav-label">Home</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-lights" data-tab="lights">
+          <span class="nav-icon"><i class="mdi mdi-lightbulb-outline"></i></span>
+          <span class="nav-label">Lights</span>
+          <span id="badge-lights" class="nav-badge">0</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-fans" data-tab="fans">
+          <span class="nav-icon"><i class="mdi mdi-fan"></i></span>
+          <span class="nav-label">Fans</span>
+          <span id="badge-fans" class="nav-badge">0</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-thermostats" data-tab="thermostats">
+          <span class="nav-icon"><i class="mdi mdi-thermometer"></i></span>
+          <span class="nav-label">Thermostats</span>
+          <span id="badge-thermostats" class="nav-badge">--</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-cameras" data-tab="cameras">
+          <span class="nav-icon"><i class="mdi mdi-cctv"></i></span>
+          <span class="nav-label">Cameras</span>
+          <span id="badge-cameras" class="nav-badge">0</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-media" data-tab="media">
+          <span class="nav-icon"><i class="mdi mdi-play-box-multiple-outline"></i></span>
+          <span class="nav-label">Media</span>
+          <span id="badge-media" class="nav-badge">0</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-security" data-tab="security">
+          <span class="nav-icon"><i class="mdi mdi-shield-home-outline"></i></span>
+          <span class="nav-label">Doors &amp; Security</span>
+          <span id="badge-security" class="nav-badge">0</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-routines" data-tab="routines">
+          <span class="nav-icon"><i class="mdi mdi-auto-fix"></i></span>
+          <span class="nav-label">Routines</span>
+          <span id="badge-routines" class="nav-badge">0</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-vacuum" data-tab="vacuum">
+          <span class="nav-icon"><i class="mdi mdi-robot-vacuum"></i></span>
+          <span class="nav-label">Vacuum</span>
+          <span id="badge-vacuum" class="nav-badge">--</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-notifications" data-tab="notifications">
+          <span class="nav-icon"><i class="mdi mdi-bell-outline"></i></span>
+          <span class="nav-label">Notifications</span>
+          <span id="badge-notifications" class="nav-badge badge-alert">0</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-settings" data-tab="settings">
+          <span class="nav-icon"><i class="mdi mdi-cog-outline"></i></span>
+          <span class="nav-label">Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="sidebar-hint" class="remote-hints">Hold item to reorder</div>
+        <button id="sidebar-done-btn" class="sidebar-util-btn active hidden focusable" data-focus-id="sidebar-done">
+          <i class="mdi mdi-check"></i> <span>Done</span>
+        </button>
+        <button id="sidebar-reset-btn" class="sidebar-util-btn hidden focusable" data-focus-id="sidebar-reset">Reset</button>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main id="main" class="main">
+      <header class="main-header">
+        <div class="header-left">
+          <h1 id="section-title" class="section-title">Home</h1>
+          <div id="section-subtitle" class="section-subtitle"></div>
+        </div>
+        <div id="header-actions" class="header-actions"></div>
+      </header>
+
+      <div id="filter-bar" class="filter-bar hidden"></div>
+
+      <div id="content-scroll" class="content-scroll">
+        <div id="content-body" class="content-body"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Light / Fan Detail Modal -->
+  <div id="detail-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-title" class="modal-title">Light Control</h2>
+          <div id="modal-subtitle" class="modal-subtitle"></div>
+        </div>
+        <button id="modal-close-btn" class="btn btn-ghost focusable" data-focus-id="modal-close">Close</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Fullscreen Camera Modal -->
+  <div id="camera-modal" class="camera-modal hidden">
+    <div class="camera-stage">
+      <video id="camera-full-video" class="camera-full-video hidden" autoplay playsinline></video>
+      <img id="camera-full-img" class="camera-full-img hidden" alt="Live Camera">
+      <div id="camera-full-loading" class="camera-full-loading">Loading live stream...</div>
+    </div>
+    <div class="camera-hud">
+      <div class="camera-hud-left">
+        <span id="camera-live-pill" class="live-pill">LIVE</span>
+        <span id="camera-full-title" class="camera-full-title">Camera</span>
+        <span id="camera-full-counter" class="camera-full-counter"></span>
+      </div>
+      <div class="camera-hud-actions">
+        <button id="cam-prev-btn" class="btn btn-dark focusable" data-focus-id="cam-prev">&#9664; Prev</button>
+        <div class="cam-mode-group">
+          <button id="cam-mode-low" class="btn btn-dark cam-mode-pill focusable" data-focus-id="cam-mode-low" data-cam-mode="mjpeg">Live SD</button>
+          <button id="cam-mode-hls" class="btn btn-dark cam-mode-pill focusable" data-focus-id="cam-mode-hls" data-cam-mode="hls">Live HD</button>
+          <button id="cam-mode-full" class="btn btn-dark cam-mode-pill focusable" data-focus-id="cam-mode-full" data-cam-mode="fullres">Full-Res</button>
+        </div>
+        <button id="cam-mute-btn" class="btn btn-dark focusable" data-focus-id="cam-mute" title="Toggle Sound"><i class="mdi mdi-volume-high"></i></button>
+        <button id="cam-refresh-btn" class="btn btn-dark focusable" data-focus-id="cam-refresh">Refresh</button>
+        <button id="cam-next-btn" class="btn btn-dark focusable" data-focus-id="cam-next">Next &#9654;</button>
+        <button id="cam-close-btn" class="btn btn-primary focusable" data-focus-id="cam-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Banner -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="js/polyfills.js"></script>
+  <script src="vendor/hls.light.min.js"></script>
+  <script src="vendor/qrcode.min.js"></script>
+  <script src="config.js"></script>
+  <script src="js/webos-auth.js"></script>
+  <script src="js/ha-client.js"></script>
+  <script src="js/nav.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

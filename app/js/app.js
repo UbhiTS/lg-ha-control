@@ -1,0 +1,4268 @@
+/*
+ * Home Assistant LG webOS 3.5+ TV Control App
+ * Pure ES5 (Chromium 38 compatible)
+ */
+(function (global) {
+  'use strict';
+
+  var STORAGE_KEY = 'lg_ha_control_config_v1';
+  var FAV_STORAGE_KEY = 'lg_ha_control_favorites_v1';
+  var ORDER_STORAGE_KEY = 'lg_ha_control_order_v1';
+  var CAM_MODE_STORAGE_KEY = 'lg_ha_control_cam_mode_v1';
+
+  var client = null;
+  var config = loadConfig();
+  var favorites = loadFavorites();
+  var customOrders = loadCustomOrders();
+
+  var activeTab = 'home';
+  var reorderMode = false;
+  var reorderPickedId = null;
+  var dragSourceId = null;
+  var dragOverId = null;
+  var sidebarReorderMode = false;
+  var sidebarPickedTab = null;
+  var sidebarDragTab = null;
+  var longPressTimer = null;
+  var suppressNextClick = false;
+  var DEFAULT_SIDEBAR_ORDER = ['home', 'lights', 'fans', 'thermostats', 'cameras', 'media', 'security', 'routines', 'vacuum', 'notifications', 'settings'];
+
+  var selectedLightFilter = null;
+  var selectedFanFilter = null;
+  var selectedThermostatFilter = null;
+  var selectedCameraFilter = null;
+  var selectedMediaFilter = null;
+  var selectedSecurityFilter = null;
+  var selectedRoutineFilter = null;
+  var notificationsList = [];
+
+  var cameraRefreshTimer = null;
+  var cameraEntityIds = [];
+  var cameraThumbCache = {};
+  var cameraFailCooldown = {};
+  var activeThumbLoaders = [];
+  var cameraRefreshSeq = 0;
+  var cameraThumbInFlight = false;
+  var cameraScrollDebounce = null;
+  var activeCameraIndex = -1;
+  var cameraStreamMode = loadCameraMode(); // 'mjpeg' | 'hls' | 'fullres'
+  var cameraMuted = false;
+  var cameraFullSnapTimer = null;
+  var activeHls = null;
+  var cameraLoadSeq = 0;
+
+  var showConnectWizard = false;
+  var showAdvancedToken = false;
+  var discoveredServers = [];
+  var discoverBusy = false;
+  var pairingPollTimer = null;
+  var pairingUrl = '';
+  var pairingStatusText = '';
+  var tvLoginState = { haUrl: '', go2rtcUrl: '', username: '', flowId: '', clientId: '', step: 'creds', busy: false, error: '' };
+
+  var activeModalEntityId = null;
+  var activeModalType = null; // 'light' | 'fan'
+  var toastTimer = null;
+  var mediaVolCache = {};
+  var renderThrottleTimer = null;
+  var pendingContentRender = false;
+  var pendingBadgeUpdate = false;
+
+  function loadConfig() {
+    var def = global.HA_DEFAULT_CONFIG || {};
+    var saved = {};
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) { saved = JSON.parse(raw); }
+    } catch (e) {}
+
+    return {
+      haUrl: saved.haUrl || def.haUrl || 'http://homeassistant.local:8123',
+      haToken: saved.haToken !== undefined ? saved.haToken : (def.haToken || ''),
+      refreshToken: saved.refreshToken || '',
+      clientId: saved.clientId || 'http://lg-ha-control.local/',
+      tokenExpiresAt: saved.tokenExpiresAt || 0,
+      authMethod: saved.authMethod || (saved.refreshToken ? 'oauth' : 'token'),
+      go2rtcUrl: (saved.go2rtcUrl !== undefined ? saved.go2rtcUrl : (def.go2rtcUrl || '')).replace(/\/+$/, ''),
+      defaultArea: (saved.defaultArea || def.defaultArea || 'living room').toLowerCase(),
+      cameraRefreshMs: parseInt(saved.cameraRefreshMs || def.cameraRefreshMs || 12000, 10)
+    };
+  }
+
+  function loadCustomOrders() {
+    try {
+      var raw = localStorage.getItem(ORDER_STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') { return parsed; }
+      }
+    } catch (e) {}
+    return {};
+  }
+
+  function saveCustomOrders() {
+    try {
+      localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(customOrders));
+    } catch (e) {}
+  }
+
+  function applyCustomOrder(category, list) {
+    var order = customOrders[category];
+    if (!order || !order.length || list.length <= 1) {
+      return list;
+    }
+    var rank = {};
+    for (var i = 0; i < order.length; i++) {
+      rank[order[i]] = i;
+    }
+    var copy = list.slice();
+    copy.sort(function (a, b) {
+      var ra = rank.hasOwnProperty(a.entity_id) ? rank[a.entity_id] : 999999;
+      var rb = rank.hasOwnProperty(b.entity_id) ? rank[b.entity_id] : 999999;
+      if (ra !== rb) { return ra - rb; }
+      return 0;
+    });
+    return copy;
+  }
+
+  function moveEntityInOrder(category, currentIds, fromId, toId) {
+    if (!fromId || !toId || fromId === toId) { return; }
+    var base = (customOrders[category] && customOrders[category].length) ? customOrders[category].slice() : [];
+    for (var i = 0; i < currentIds.length; i++) {
+      if (base.indexOf(currentIds[i]) === -1) {
+        base.push(currentIds[i]);
+      }
+    }
+    var fromIdx = base.indexOf(fromId);
+    var toIdx = base.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1) { return; }
+    base.splice(fromIdx, 1);
+    base.splice(toIdx, 0, fromId);
+    customOrders[category] = base;
+    saveCustomOrders();
+    reorderPickedId = null;
+    renderCurrentTab(true);
+  }
+
+  function stepEntityInOrder(category, visibleIds, entityId, delta) {
+    var idx = visibleIds.indexOf(entityId);
+    var targetIdx = idx + delta;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= visibleIds.length) { return; }
+    moveEntityInOrder(category, visibleIds, entityId, visibleIds[targetIdx]);
+  }
+
+  function resetCategoryOrder(category) {
+    delete customOrders[category];
+    saveCustomOrders();
+    reorderPickedId = null;
+    showToast('Order reset to default');
+    renderCurrentTab(true);
+  }
+
+  function isSafeUrl(url) {
+    return typeof url === 'string' && (url.indexOf('http://') === 0 || url.indexOf('https://') === 0);
+  }
+
+  function saveConfig(newCfg) {
+    config = newCfg;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    } catch (e) {}
+  }
+
+  function loadFavorites() {
+    try {
+      var raw = localStorage.getItem(FAV_STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') { return parsed; }
+      }
+    } catch (e) {}
+    return {};
+  }
+
+  function saveFavorites() {
+    try {
+      localStorage.setItem(FAV_STORAGE_KEY, JSON.stringify(favorites));
+    } catch (e) {}
+  }
+
+  function loadCameraMode() {
+    try {
+      var m = localStorage.getItem(CAM_MODE_STORAGE_KEY);
+      if (m === 'hls' || m === 'mjpeg' || m === 'fullres') { return m; }
+    } catch (e) {}
+    return 'mjpeg';
+  }
+
+  function saveCameraMode(mode) {
+    cameraStreamMode = mode;
+    try {
+      localStorage.setItem(CAM_MODE_STORAGE_KEY, mode);
+    } catch (e) {}
+  }
+
+  function isFavorite(entityId) {
+    return !!favorites[entityId];
+  }
+
+  function countFavoritesIn(list) {
+    var count = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (favorites[list[i].entity_id]) { count++; }
+    }
+    return count;
+  }
+
+  function toggleFavorite(entityId) {
+    if (favorites[entityId]) {
+      delete favorites[entityId];
+      showToast('Removed from Favorites');
+    } else {
+      favorites[entityId] = true;
+      showToast('Added to Favorites \u2605');
+    }
+    saveFavorites();
+    renderCurrentTab(true);
+  }
+
+  function escapeHtml(str) {
+    if (str === null || str === undefined) { return ''; }
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function showToast(text, durationMs) {
+    var el = document.getElementById('toast');
+    if (!el) { return; }
+    el.textContent = text;
+    el.className = 'toast';
+    if (toastTimer) { clearTimeout(toastTimer); }
+    toastTimer = setTimeout(function () {
+      el.className = 'toast hidden';
+    }, durationMs || 3200);
+  }
+
+  function updateClock() {
+    var now = new Date();
+    var el = document.getElementById('clock-display');
+    if (el) {
+      var h = now.getHours();
+      var m = now.getMinutes();
+      var ampm = h >= 12 ? 'PM' : 'AM';
+      h = h % 12;
+      if (h === 0) { h = 12; }
+      var mStr = m < 10 ? '0' + m : '' + m;
+      el.textContent = h + ':' + mStr + ' ' + ampm;
+    }
+    var dateEl = document.getElementById('date-display');
+    if (dateEl) {
+      var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      dateEl.textContent = days[now.getDay()] + ', ' + months[now.getMonth()] + ' ' + now.getDate();
+    }
+  }
+
+  function updateWeatherWidget() {
+    var pill = document.getElementById('weather-pill');
+    var iconEl = document.getElementById('weather-icon');
+    var textEl = document.getElementById('weather-text');
+    if (!pill || !client || !client.states) { return; }
+
+    var weatherSt = null;
+    for (var id in client.states) {
+      if (client.states.hasOwnProperty(id) && id.indexOf('weather.') === 0) {
+        var st = client.states[id];
+        if (st && st.state !== 'unavailable' && st.state !== 'unknown') {
+          weatherSt = st;
+          break;
+        }
+      }
+    }
+    if (!weatherSt) {
+      pill.className = 'weather-pill hidden';
+      return;
+    }
+
+    var map = {
+      'sunny': 'weather-sunny',
+      'clear-night': 'weather-night',
+      'partlycloudy': 'weather-partly-cloudy',
+      'cloudy': 'weather-cloudy',
+      'rainy': 'weather-rainy',
+      'pouring': 'weather-pouring',
+      'snowy': 'weather-snowy',
+      'snowy-rainy': 'weather-snowy-rainy',
+      'lightning': 'weather-lightning',
+      'lightning-rainy': 'weather-lightning-rainy',
+      'windy': 'weather-windy',
+      'windy-variant': 'weather-windy-variant',
+      'fog': 'weather-fog',
+      'hail': 'weather-hail'
+    };
+    var cond = (weatherSt.state || '').toLowerCase();
+    var mdi = map[cond] || 'weather-partly-cloudy';
+    var temp = weatherSt.attributes && weatherSt.attributes.temperature !== undefined
+      ? Math.round(weatherSt.attributes.temperature) + '\u00B0'
+      : '';
+    var condLabel = cond.replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+    if (condLabel === 'Partlycloudy') { condLabel = 'Partly Cloudy'; }
+
+    iconEl.className = 'mdi mdi-' + mdi;
+    textEl.textContent = (temp ? temp + ' \u00B7 ' : '') + condLabel;
+    pill.className = 'weather-pill';
+  }
+
+  function setConnStatus(state, text) {
+    var dot = document.getElementById('conn-dot');
+    var label = document.getElementById('conn-label');
+    if (dot) {
+      dot.className = 'conn-dot' + (state === 'connected' ? ' ok' : (state === 'error' || state === 'auth_error' ? ' err' : ''));
+    }
+    if (label) {
+      label.textContent = text || state;
+    }
+  }
+
+  function getFriendlyName(stateObj) {
+    if (!stateObj) { return ''; }
+    if (stateObj.attributes && stateObj.attributes.friendly_name) {
+      return stateObj.attributes.friendly_name;
+    }
+    return stateObj.entity_id;
+  }
+
+  function getDomain(entityId) {
+    var idx = entityId.indexOf('.');
+    return idx === -1 ? '' : entityId.slice(0, idx);
+  }
+
+  function getEntityIconHtml(st, fallbackMdi) {
+    var raw = null;
+    if (st && client && client.dashboardIcons && client.dashboardIcons[st.entity_id]) {
+      raw = client.dashboardIcons[st.entity_id];
+    } else if (st && st.attributes && st.attributes.icon) {
+      raw = st.attributes.icon;
+    } else if (st && client && client.entities && client.entities[st.entity_id]) {
+      var reg = client.entities[st.entity_id];
+      raw = reg.icon || reg.original_icon || null;
+    }
+    var iconName = fallbackMdi;
+    if (raw && raw.indexOf('mdi:') === 0) {
+      iconName = raw.slice(4);
+    } else if (st && getDomain(st.entity_id) === 'switch' && st.attributes && st.attributes.device_class === 'outlet') {
+      iconName = 'power-plug';
+    }
+    return '<i class="mdi mdi-' + escapeHtml(iconName) + '"></i>';
+  }
+
+  function renderFavButton(entityId, prefix, extraClass) {
+    var fav = isFavorite(entityId);
+    var starHtml = '<i class="mdi ' + (fav ? 'mdi-star' : 'mdi-star-outline') + '"></i>';
+    var cls = 'fav-btn focusable' + (fav ? ' is-fav' : '') + (extraClass ? ' ' + extraClass : '');
+    return '<button class="' + cls + '" title="' + (fav ? 'Remove Favorite' : 'Add Favorite') + '" data-focus-id="' + prefix + '-fav-' + escapeHtml(entityId) + '" data-fav-id="' + escapeHtml(entityId) + '">' + starHtml + '</button>';
+  }
+
+  function bindFavButtons(container) {
+    var favBtns = container.querySelectorAll('.fav-btn');
+    for (var i = 0; i < favBtns.length; i++) {
+      favBtns[i].onclick = function (e) {
+        if (e && e.stopPropagation) { e.stopPropagation(); }
+        toggleFavorite(this.getAttribute('data-fav-id'));
+      };
+    }
+  }
+
+  function getEntitiesByFilter(predicate) {
+    var list = [];
+    if (!client || !client.states) { return list; }
+    for (var id in client.states) {
+      if (!client.states.hasOwnProperty(id)) { continue; }
+      if (!client.isEntityVisible(id)) { continue; }
+      var st = client.states[id];
+      if (st.state === 'unavailable') { continue; }
+      if (predicate(id, st)) { list.push(st); }
+    }
+    list.sort(function (a, b) {
+      var na = getFriendlyName(a).toLowerCase();
+      var nb = getFriendlyName(b).toLowerCase();
+      return na < nb ? -1 : (na > nb ? 1 : 0);
+    });
+    return list;
+  }
+
+  function getSmartPlugSwitchReplacements() {
+    // Generic detection for smart plugs/switches (e.g. Aeotec Smart Switch 6, Zooz, Inovelli)
+    // that expose a status LED ring as light.* alongside the device's primary power switch.*.
+    var smartPlugModelRe = /(smart\s*switch|smart\s*plug|outlet|socket)/i;
+    var indicatorLightRe = /(indicator|status_led|rgb_dimmer|led_ring|nightlight)/i;
+    var excludeSwitchRe = /(nightlight|sync_send|sync_receive|reverse|freeze|music_auto_color|gradient_toggle|dream_view|power_switch|do_not_disturb|pre_release|indicator|status_led|led_mode)/i;
+
+    var switchByDevice = {};
+    var excludedLights = {};
+    var promotedSwitches = {};
+
+    if (!client || !client.states || !client.entities) {
+      return { excludedLights: excludedLights, promotedSwitches: promotedSwitches };
+    }
+
+    for (var sid in client.states) {
+      if (!client.states.hasOwnProperty(sid) || getDomain(sid) !== 'switch') { continue; }
+      var sst = client.states[sid];
+      if (!sst || (sst.state !== 'on' && sst.state !== 'off')) { continue; }
+      if (!client.isEntityVisible(sid) || excludeSwitchRe.test(sid)) { continue; }
+      var sreg = client.entities[sid];
+      if (!sreg || !sreg.device_id) { continue; }
+      if (sreg.entity_category === 'config' || sreg.entity_category === 'diagnostic') { continue; }
+      if (!switchByDevice[sreg.device_id]) {
+        switchByDevice[sreg.device_id] = sid;
+      }
+    }
+
+    var favChanged = false;
+    var orderChanged = false;
+    for (var lid in client.states) {
+      if (!client.states.hasOwnProperty(lid) || getDomain(lid) !== 'light') { continue; }
+      var lreg = client.entities[lid];
+      if (!lreg || !lreg.device_id) { continue; }
+      var primarySw = switchByDevice[lreg.device_id];
+      if (!primarySw) { continue; }
+      var dev = (client.devices && client.devices[lreg.device_id]) ? client.devices[lreg.device_id] : null;
+      var devModel = dev ? ((dev.model || '') + ' ' + (dev.name || '')) : '';
+      if (smartPlugModelRe.test(devModel) || indicatorLightRe.test(lid)) {
+        excludedLights[lid] = primarySw;
+        promotedSwitches[primarySw] = true;
+        if (favorites[lid]) {
+          if (!favorites[primarySw]) { favorites[primarySw] = true; }
+          delete favorites[lid];
+          favChanged = true;
+        }
+        if (customOrders.lights && customOrders.lights.length) {
+          var oIdx = customOrders.lights.indexOf(lid);
+          if (oIdx !== -1) {
+            if (customOrders.lights.indexOf(primarySw) === -1) {
+              customOrders.lights[oIdx] = primarySw;
+            } else {
+              customOrders.lights.splice(oIdx, 1);
+            }
+            orderChanged = true;
+          }
+        }
+      }
+    }
+    if (favChanged) { saveFavorites(); }
+    if (orderChanged) { saveCustomOrders(); }
+
+    return { excludedLights: excludedLights, promotedSwitches: promotedSwitches };
+  }
+
+  function isLightNamedSwitch(id, st) {
+    var lightWordRe = /(^|[\s_\-\/])(light|lights|lamp|lamps|led|leds|sconce|chandelier|pendant|lantern)($|[\s_\-\/])/i;
+    var name = getFriendlyName(st);
+    var icon = (st.attributes && st.attributes.icon) ? st.attributes.icon : '';
+    if (icon.indexOf('mdi:light') === 0 || icon.indexOf('mdi:lamp') === 0 ||
+        icon.indexOf('mdi:ceiling-fan-light') === 0 || icon.indexOf('mdi:led-') === 0 ||
+        icon.indexOf('mdi:wall-sconce') === 0 || icon.indexOf('mdi:floor-lamp') === 0) {
+      return true;
+    }
+    return lightWordRe.test(id) || lightWordRe.test(name);
+  }
+
+  function getLightEntities() {
+    var excludeSwitchRe = /(nightlight|sync_send|sync_receive|reverse|freeze|music_auto_color|gradient_toggle|dream_view|power_switch|do_not_disturb|pre_release|indicator|status_led|led_mode)/i;
+    var plugInfo = getSmartPlugSwitchReplacements();
+
+    return applyCustomOrder('lights', getEntitiesByFilter(function (id, st) {
+      var dom = getDomain(id);
+      if (dom === 'light') {
+        return !plugInfo.excludedLights[id];
+      }
+      if (dom === 'switch' && (st.state === 'on' || st.state === 'off')) {
+        if (excludeSwitchRe.test(id)) { return false; }
+        if (plugInfo.promotedSwitches[id]) { return true; }
+        return isLightNamedSwitch(id, st);
+      }
+      return false;
+    }));
+  }
+
+  function getFanEntities() {
+    return applyCustomOrder('fans', getEntitiesByFilter(function (id, st) {
+      var dom = getDomain(id);
+      if (dom === 'fan') { return true; }
+      if (dom === 'switch') {
+        var name = (id + ' ' + getFriendlyName(st)).toLowerCase();
+        if (name.indexOf('fan') !== -1) { return true; }
+      }
+      return false;
+    }));
+  }
+
+  function getClimateEntities() {
+    var list = getEntitiesByFilter(function (id) {
+      return getDomain(id) === 'climate';
+    });
+    list.sort(function (a, b) {
+      var al = a.entity_id.indexOf('living') !== -1 ? 0 : 1;
+      var bl = b.entity_id.indexOf('living') !== -1 ? 0 : 1;
+      if (al !== bl) { return al - bl; }
+      return getFriendlyName(a).localeCompare(getFriendlyName(b));
+    });
+    return applyCustomOrder('thermostats', list);
+  }
+
+  function getCameraEntities() {
+    return applyCustomOrder('cameras', getEntitiesByFilter(function (id) {
+      return getDomain(id) === 'camera';
+    }));
+  }
+
+  function getMediaEntities() {
+    var list = getEntitiesByFilter(function (id) {
+      return getDomain(id) === 'media_player';
+    });
+    list.sort(function (a, b) {
+      var ap = a.state === 'playing' ? 0 : (a.state === 'paused' || a.state === 'on' ? 1 : 2);
+      var bp = b.state === 'playing' ? 0 : (b.state === 'paused' || b.state === 'on' ? 1 : 2);
+      if (ap !== bp) { return ap - bp; }
+      return getFriendlyName(a).localeCompare(getFriendlyName(b));
+    });
+    return applyCustomOrder('media', list);
+  }
+
+  function getCoverEntities() {
+    return applyCustomOrder('security', getEntitiesByFilter(function (id) { return getDomain(id) === 'cover'; }));
+  }
+
+  function getLockEntities() {
+    return applyCustomOrder('security', getEntitiesByFilter(function (id) { return getDomain(id) === 'lock'; }));
+  }
+
+  function getAlarmEntities() {
+    return applyCustomOrder('security', getEntitiesByFilter(function (id) { return getDomain(id) === 'alarm_control_panel'; }));
+  }
+
+  function getDoorWindowSensors() {
+    var tamperIdRe = /(cover_status|tamper|enclosure)/i;
+    var tamperNameRe = /(cover\s+status|tamper)/i;
+    var doorStateDupRe = /^(.+)_door_state(_\d+)?$/i;
+
+    var list = getEntitiesByFilter(function (id, st) {
+      if (getDomain(id) !== 'binary_sensor') { return false; }
+      if (st.state !== 'on' && st.state !== 'off') { return false; }
+      var dc = st.attributes ? st.attributes.device_class : '';
+      if (dc !== 'door' && dc !== 'window' && dc !== 'garage_door' && dc !== 'opening') {
+        return false;
+      }
+      // Exclude HA diagnostic/config sensors and Z-Wave/Zigbee enclosure tamper (cover_status) sensors
+      var reg = (client && client.entities) ? client.entities[id] : null;
+      if (reg && (reg.entity_category === 'diagnostic' || reg.entity_category === 'config')) {
+        return false;
+      }
+      var name = getFriendlyName(st);
+      if (tamperIdRe.test(id) || tamperNameRe.test(name)) {
+        return false;
+      }
+      // Deduplicate raw *_door_state entities when the primary binary_sensor.<base> exists
+      var dupMatch = doorStateDupRe.exec(id);
+      if (dupMatch && client && client.states && client.states[dupMatch[1]]) {
+        return false;
+      }
+      return true;
+    });
+    list.sort(function (a, b) {
+      var ao = a.state === 'on' ? 0 : 1;
+      var bo = b.state === 'on' ? 0 : 1;
+      if (ao !== bo) { return ao - bo; }
+      return getFriendlyName(a).localeCompare(getFriendlyName(b));
+    });
+    return list;
+  }
+
+  function getRoutineEntities() {
+    return applyCustomOrder('routines', getEntitiesByFilter(function (id) {
+      var dom = getDomain(id);
+      return dom === 'scene' || dom === 'script';
+    }));
+  }
+
+  function getVacuumEntities() {
+    return getEntitiesByFilter(function (id) {
+      return getDomain(id) === 'vacuum';
+    });
+  }
+
+  function getClimateTargetInfo(st) {
+    var attrs = st.attributes || {};
+    var mode = st.state;
+    var hasLow = attrs.target_temp_low !== undefined && attrs.target_temp_low !== null;
+    var hasHigh = attrs.target_temp_high !== undefined && attrs.target_temp_high !== null;
+    var hasTemp = attrs.temperature !== undefined && attrs.temperature !== null;
+    var step = attrs.target_temp_step || 1;
+    var minT = attrs.min_temp !== undefined && attrs.min_temp !== null ? attrs.min_temp : 45;
+    var maxT = attrs.max_temp !== undefined && attrs.max_temp !== null ? attrs.max_temp : 90;
+
+    if (mode === 'off') {
+      return { kind: 'off', display: 'OFF', step: step, min: minT, max: maxT };
+    }
+    if ((mode === 'auto' || mode === 'heat_cool') && hasLow && hasHigh) {
+      var lo = Math.round(attrs.target_temp_low);
+      var hi = Math.round(attrs.target_temp_high);
+      return { kind: 'range', low: lo, high: hi, display: lo + '\u00B0\u2013' + hi + '\u00B0', step: step, min: minT, max: maxT };
+    }
+    if (mode === 'heat' && hasLow) {
+      var hv = Math.round(attrs.target_temp_low);
+      return { kind: 'heat_low', value: hv, display: hv + '\u00B0', step: step, min: minT, max: maxT };
+    }
+    if (mode === 'cool' && hasHigh) {
+      var cv = Math.round(attrs.target_temp_high);
+      return { kind: 'cool_high', value: cv, display: cv + '\u00B0', step: step, min: minT, max: maxT };
+    }
+    if (hasTemp) {
+      var sv = Math.round(attrs.temperature);
+      return { kind: 'single', value: sv, display: sv + '\u00B0', step: step, min: minT, max: maxT };
+    }
+    if (hasLow && hasHigh) {
+      var lo2 = Math.round(attrs.target_temp_low);
+      var hi2 = Math.round(attrs.target_temp_high);
+      return { kind: 'range', low: lo2, high: hi2, display: lo2 + '\u00B0\u2013' + hi2 + '\u00B0', step: step, min: minT, max: maxT };
+    }
+    return { kind: 'none', display: '--', step: step, min: minT, max: maxT };
+  }
+
+  function getEffectiveHvacAction(st, tInfo) {
+    var attrs = st.attributes || {};
+    var hvacAction = attrs.hvac_action || st.state || 'idle';
+    var curNum = attrs.current_temperature !== undefined && attrs.current_temperature !== null ? parseFloat(attrs.current_temperature) : null;
+    if ((hvacAction === 'idle' || !attrs.hvac_action) && curNum !== null && st.state !== 'off') {
+      if (st.state === 'heat' && tInfo.value !== undefined && curNum < tInfo.value) {
+        hvacAction = 'heating';
+      } else if (st.state === 'cool' && tInfo.value !== undefined && curNum > tInfo.value) {
+        hvacAction = 'cooling';
+      } else if ((st.state === 'auto' || st.state === 'heat_cool') && tInfo.kind === 'range') {
+        if (curNum < tInfo.low) { hvacAction = 'heating'; }
+        else if (curNum > tInfo.high) { hvacAction = 'cooling'; }
+      }
+    }
+    return hvacAction;
+  }
+
+  function setNavVisible(tab, visible) {
+    var btn = document.querySelector('.nav-item[data-tab="' + tab + '"]');
+    if (!btn) { return; }
+    var cls = btn.className.replace(/\bhidden\b/g, '').replace(/\s+/g, ' ').trim();
+    if (!visible) { cls += ' hidden'; }
+    btn.className = cls;
+  }
+
+  function updateSidebarBadges() {
+    updateWeatherWidget();
+
+    var lights = getLightEntities();
+    var lightsOn = 0;
+    for (var i = 0; i < lights.length; i++) {
+      if (lights[i].state === 'on') { lightsOn++; }
+    }
+    var bLights = document.getElementById('badge-lights');
+    if (bLights) {
+      bLights.textContent = '' + lightsOn;
+      bLights.className = 'nav-badge' + (lightsOn > 0 ? ' has-active' : '');
+    }
+
+    var fans = getFanEntities();
+    setNavVisible('fans', fans.length > 0);
+    var fansOn = 0;
+    for (var f = 0; f < fans.length; f++) {
+      if (fans[f].state === 'on') { fansOn++; }
+    }
+    var bFans = document.getElementById('badge-fans');
+    if (bFans) {
+      bFans.textContent = '' + fansOn;
+      bFans.className = 'nav-badge' + (fansOn > 0 ? ' has-active' : '');
+    }
+
+    var climates = getClimateEntities();
+    setNavVisible('thermostats', climates.length > 0);
+    var bTherm = document.getElementById('badge-thermostats');
+    if (bTherm) {
+      var lrTemp = null;
+      if (climates.length > 0 && climates[0].attributes && climates[0].attributes.current_temperature !== undefined) {
+        lrTemp = climates[0].attributes.current_temperature;
+      }
+      bTherm.textContent = lrTemp !== null ? (Math.round(lrTemp) + '\u00B0') : ('' + climates.length);
+    }
+
+    var cams = getCameraEntities();
+    setNavVisible('cameras', cams.length > 0);
+    var bCams = document.getElementById('badge-cameras');
+    if (bCams) { bCams.textContent = '' + cams.length; }
+
+    var media = getMediaEntities();
+    setNavVisible('media', media.length > 0);
+    var mediaActive = 0;
+    for (var mi = 0; mi < media.length; mi++) {
+      if (media[mi].state === 'playing' || media[mi].state === 'on') { mediaActive++; }
+    }
+    var bMedia = document.getElementById('badge-media');
+    if (bMedia) {
+      bMedia.textContent = '' + (mediaActive > 0 ? mediaActive : media.length);
+      bMedia.className = 'nav-badge' + (mediaActive > 0 ? ' has-active' : '');
+    }
+
+    var covers = getCoverEntities();
+    var locks = getLockEntities();
+    var alarms = getAlarmEntities();
+    var sensors = getDoorWindowSensors();
+    var secTotal = covers.length + locks.length + alarms.length + sensors.length;
+    setNavVisible('security', secTotal > 0);
+    var openCount = 0;
+    var garageOpen = false;
+    for (var ci = 0; ci < covers.length; ci++) {
+      if (covers[ci].state === 'open' || covers[ci].state === 'opening') { openCount++; garageOpen = true; }
+    }
+    for (var li = 0; li < locks.length; li++) {
+      if (locks[li].state === 'unlocked') { openCount++; }
+    }
+    for (var si = 0; si < sensors.length; si++) {
+      if (sensors[si].state === 'on') { openCount++; }
+    }
+    var bSec = document.getElementById('badge-security');
+    if (bSec) {
+      bSec.textContent = '' + openCount;
+      bSec.className = 'nav-badge' + (garageOpen ? ' badge-alert has-alert' : (openCount > 0 ? ' has-active' : ''));
+    }
+
+    var routines = getRoutineEntities();
+    setNavVisible('routines', routines.length > 0);
+    var bRout = document.getElementById('badge-routines');
+    if (bRout) { bRout.textContent = '' + routines.length; }
+
+    var vacs = getVacuumEntities();
+    setNavVisible('vacuum', vacs.length > 0);
+    var bVac = document.getElementById('badge-vacuum');
+    if (bVac) {
+      var vacActive = false;
+      for (var vi = 0; vi < vacs.length; vi++) {
+        if (vacs[vi].state === 'cleaning') { vacActive = true; }
+      }
+      bVac.textContent = vacs.length > 0 ? (vacActive ? 'ON' : (vacs[0].state || '').slice(0, 4).toUpperCase()) : '0';
+      bVac.className = 'nav-badge' + (vacActive ? ' has-active' : '');
+    }
+
+    var bNotif = document.getElementById('badge-notifications');
+    if (bNotif) {
+      bNotif.textContent = '' + notificationsList.length;
+      bNotif.className = 'nav-badge badge-alert' + (notificationsList.length > 0 ? ' has-alert' : '');
+    }
+  }
+
+  function applySidebarOrder() {
+    var navList = document.getElementById('nav-list');
+    if (!navList) { return; }
+    var order = (customOrders.sidebar && customOrders.sidebar.length) ? customOrders.sidebar : DEFAULT_SIDEBAR_ORDER;
+    var byTab = {};
+    var items = navList.querySelectorAll('.nav-item');
+    for (var i = 0; i < items.length; i++) {
+      byTab[items[i].getAttribute('data-tab')] = items[i];
+    }
+    var appended = {};
+    for (var j = 0; j < order.length; j++) {
+      var tab = order[j];
+      if (byTab[tab] && !appended[tab]) {
+        navList.appendChild(byTab[tab]);
+        appended[tab] = true;
+      }
+    }
+    for (var k = 0; k < DEFAULT_SIDEBAR_ORDER.length; k++) {
+      var defTab = DEFAULT_SIDEBAR_ORDER[k];
+      if (byTab[defTab] && !appended[defTab]) {
+        navList.appendChild(byTab[defTab]);
+        appended[defTab] = true;
+      }
+    }
+  }
+
+  function getVisibleSidebarTabs() {
+    var navList = document.getElementById('nav-list');
+    if (!navList) { return []; }
+    var items = navList.querySelectorAll('.nav-item');
+    var tabs = [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].className.indexOf('hidden') === -1) {
+        tabs.push(items[i].getAttribute('data-tab'));
+      }
+    }
+    return tabs;
+  }
+
+  function moveSidebarTab(fromTab, toTab) {
+    if (!fromTab || !toTab || fromTab === toTab) { return; }
+    var navList = document.getElementById('nav-list');
+    var items = navList.querySelectorAll('.nav-item');
+    var order = [];
+    for (var i = 0; i < items.length; i++) {
+      order.push(items[i].getAttribute('data-tab'));
+    }
+    var fromIdx = order.indexOf(fromTab);
+    var toIdx = order.indexOf(toTab);
+    if (fromIdx === -1 || toIdx === -1) { return; }
+    order.splice(fromIdx, 1);
+    order.splice(toIdx, 0, fromTab);
+    customOrders.sidebar = order;
+    saveCustomOrders();
+    sidebarPickedTab = null;
+    applySidebarOrder();
+    renderSidebarReorderControls();
+  }
+
+  function stepSidebarTab(tab, delta) {
+    var visible = getVisibleSidebarTabs();
+    var idx = visible.indexOf(tab);
+    var targetIdx = idx + delta;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= visible.length) { return; }
+    moveSidebarTab(tab, visible[targetIdx]);
+  }
+
+  function renderSidebarReorderControls() {
+    var navList = document.getElementById('nav-list');
+    var hintEl = document.getElementById('sidebar-hint');
+    var doneBtn = document.getElementById('sidebar-done-btn');
+    var resetBtn = document.getElementById('sidebar-reset-btn');
+    if (!navList) { return; }
+
+    var prevFocus = TVNav.getCurrentFocusId();
+    navList.className = sidebarReorderMode ? 'nav-list sidebar-reordering' : 'nav-list';
+    if (hintEl) {
+      hintEl.className = 'remote-hints' + (sidebarReorderMode ? ' hidden' : '');
+    }
+    if (doneBtn) {
+      doneBtn.className = 'sidebar-util-btn active focusable' + (sidebarReorderMode ? '' : ' hidden');
+    }
+    if (resetBtn) {
+      resetBtn.className = 'sidebar-util-btn focusable' + (sidebarReorderMode ? '' : ' hidden');
+    }
+
+    var items = navList.querySelectorAll('.nav-item');
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var tab = item.getAttribute('data-tab');
+      var existing = item.querySelector('.nav-move-group');
+      if (existing) { item.removeChild(existing); }
+      var badge = item.querySelector('.nav-badge');
+      item.className = item.className.replace(/\breorder-(picked|drop-over)\b/g, '').replace(/\s+/g, ' ').trim();
+
+      if (sidebarReorderMode) {
+        if (badge) { badge.style.display = 'none'; }
+        if (sidebarPickedTab === tab) { item.className += ' reorder-picked'; }
+        var grp = document.createElement('span');
+        grp.className = 'nav-move-group';
+        grp.innerHTML =
+          '<button class="nav-move-btn focusable" data-focus-id="sbm-u-' + tab + '" data-sb-step="-1" data-sb-tab="' + tab + '" title="Move Up">&#9650;</button>' +
+          '<button class="nav-move-btn focusable" data-focus-id="sbm-d-' + tab + '" data-sb-step="1" data-sb-tab="' + tab + '" title="Move Down">&#9660;</button>';
+        item.appendChild(grp);
+
+        var btns = grp.querySelectorAll('.nav-move-btn');
+        for (var b = 0; b < btns.length; b++) {
+          btns[b].onclick = function (e) {
+            if (e && e.stopPropagation) { e.stopPropagation(); }
+            stepSidebarTab(this.getAttribute('data-sb-tab'), parseInt(this.getAttribute('data-sb-step'), 10));
+          };
+        }
+
+        item.onmousedown = function (e) {
+          if (e && e.target && e.target.className && e.target.className.indexOf('nav-move-btn') !== -1) { return; }
+          sidebarDragTab = this.getAttribute('data-tab');
+          if (this.className.indexOf('reorder-picked') === -1) { this.className += ' reorder-picked'; }
+        };
+        item.onmouseenter = function () {
+          if (!sidebarDragTab) { return; }
+          var t = this.getAttribute('data-tab');
+          if (t && t !== sidebarDragTab && this.className.indexOf('reorder-drop-over') === -1) {
+            this.className += ' reorder-drop-over';
+          }
+        };
+        item.onmouseleave = function () {
+          this.className = this.className.replace(/\breorder-drop-over\b/g, '').replace(/\s+/g, ' ').trim();
+        };
+        item.onmouseup = function () {
+          if (!sidebarDragTab) { return; }
+          var src = sidebarDragTab;
+          var dst = this.getAttribute('data-tab');
+          sidebarDragTab = null;
+          if (dst && dst !== src) {
+            moveSidebarTab(src, dst);
+          } else {
+            renderSidebarReorderControls();
+          }
+        };
+      } else {
+        if (badge) { badge.style.display = ''; }
+        item.onmousedown = null;
+        item.onmouseenter = null;
+        item.onmouseleave = null;
+        item.onmouseup = null;
+      }
+    }
+
+    if (prevFocus) { TVNav.focusById(prevFocus); }
+  }
+
+  function updateNavActiveClass() {
+    var items = document.querySelectorAll('.nav-item');
+    for (var i = 0; i < items.length; i++) {
+      var tab = items[i].getAttribute('data-tab');
+      var cls = items[i].className.replace(/\bactive\b/g, '').replace(/\s+/g, ' ').trim();
+      if (tab === activeTab) { cls += ' active'; }
+      items[i].className = cls;
+    }
+  }
+
+  function stopPairingSession() {
+    if (pairingPollTimer) {
+      clearInterval(pairingPollTimer);
+      pairingPollTimer = null;
+    }
+    if (global.WebOSAuth) {
+      global.WebOSAuth.pairingStop();
+    }
+  }
+
+  function stopCameraPolling() {
+    cameraRefreshSeq++;
+    cameraThumbInFlight = false;
+    if (cameraRefreshTimer) {
+      clearInterval(cameraRefreshTimer);
+      cameraRefreshTimer = null;
+    }
+    // Immediately abort any in-flight thumbnail Image requests to free all browser sockets for fullscreen video
+    for (var i = 0; i < activeThumbLoaders.length; i++) {
+      var ldr = activeThumbLoaders[i];
+      try {
+        ldr.onload = null;
+        ldr.onerror = null;
+        ldr.src = '';
+      } catch (e) {}
+    }
+    activeThumbLoaders = [];
+  }
+
+  function flashCameraRefreshRing(idx) {
+    var ring = document.getElementById('cam-ring-' + idx);
+    if (!ring) { return; }
+    ring.className = 'camera-refresh-ring';
+    // Force reflow on this tiny absolute overlay to restart the 0.5s yellow fade cleanly
+    void ring.offsetWidth;
+    ring.className = 'camera-refresh-ring flash';
+  }
+
+  function startCameraGridLoop() {
+    stopCameraPolling();
+    if (reorderMode || document.hidden || cameraEntityIds.length === 0) { return; }
+    if (activeTab !== 'cameras' && activeTab !== 'home') { return; }
+
+    if (activeTab === 'cameras') {
+      // Continuously cycle through all visible cameras sequentially using a bounded parallel worker pool:
+      // - 4 parallel workers with go2rtc (~44 KB frames, leaving 2 of 6 HTTP/1.1 sockets free for instant fullscreen open)
+      // - 2 parallel workers with Home Assistant fallback (4K frames)
+      startContinuousCameraRefresh();
+      return;
+    }
+
+    // Home tab: keep favorite camera strip fresh periodically without saturating Home animations
+    refreshCameraThumbnails(false);
+    cameraRefreshTimer = setInterval(function () {
+      if (activeTab === 'home' && activeCameraIndex === -1 && !reorderMode && !document.hidden && !cameraThumbInFlight) {
+        refreshCameraThumbnails(false);
+      }
+    }, Math.max(5000, config.cameraRefreshMs));
+  }
+
+  function switchTab(tab) {
+    if (activeTab === 'settings' && tab !== 'settings') {
+      stopPairingSession();
+    }
+    activeTab = tab;
+    reorderMode = false;
+    reorderPickedId = null;
+    dragSourceId = null;
+    dragOverId = null;
+    if (tab === 'lights') { selectedLightFilter = null; }
+    else if (tab === 'fans') { selectedFanFilter = null; }
+    else if (tab === 'thermostats') { selectedThermostatFilter = null; }
+    else if (tab === 'cameras') { selectedCameraFilter = null; }
+    else if (tab === 'media') { selectedMediaFilter = null; }
+    else if (tab === 'security') { selectedSecurityFilter = null; }
+    else if (tab === 'routines') { selectedRoutineFilter = null; }
+    stopCameraPolling();
+    updateNavActiveClass();
+    renderCurrentTab(false);
+  }
+
+  function isDomainRelevantToApp(entityId, st) {
+    var dom = getDomain(entityId);
+    if (dom === 'light' || dom === 'fan' || dom === 'switch' || dom === 'climate' ||
+        dom === 'camera' || dom === 'media_player' || dom === 'cover' || dom === 'lock' ||
+        dom === 'alarm_control_panel' || dom === 'scene' || dom === 'script' ||
+        dom === 'vacuum' || dom === 'weather') {
+      return true;
+    }
+    if (dom === 'binary_sensor') {
+      var dc = st && st.attributes ? st.attributes.device_class : '';
+      return dc === 'door' || dc === 'window' || dc === 'garage_door' || dc === 'opening';
+    }
+    return false;
+  }
+
+  function isDomainRelevantToActiveTab(entityId, st) {
+    var dom = getDomain(entityId);
+    if (activeTab === 'cameras' || activeTab === 'settings' || activeTab === 'notifications') {
+      return false;
+    }
+    if (activeTab === 'home') {
+      return dom !== 'camera' && dom !== 'weather';
+    }
+    if (activeTab === 'lights') { return dom === 'light' || dom === 'switch'; }
+    if (activeTab === 'fans') { return dom === 'fan' || dom === 'switch'; }
+    if (activeTab === 'thermostats') { return dom === 'climate'; }
+    if (activeTab === 'media') { return dom === 'media_player'; }
+    if (activeTab === 'security') { return dom === 'cover' || dom === 'lock' || dom === 'alarm_control_panel' || dom === 'binary_sensor'; }
+    if (activeTab === 'routines') { return dom === 'scene' || dom === 'script'; }
+    if (activeTab === 'vacuum') { return dom === 'vacuum'; }
+    return false;
+  }
+
+  function handleEntityStateChange(entityId, newState, oldState) {
+    // Ignore hundreds of high-frequency sensor/tracker/automation ticks that never affect our UI
+    if (!isDomainRelevantToApp(entityId, newState || oldState)) {
+      return;
+    }
+    // Ignore no-op attribute churn on cameras (e.g. token rotation) while on camera grid
+    if (getDomain(entityId) === 'camera' && newState && oldState && newState.state === oldState.state) {
+      return;
+    }
+    pendingBadgeUpdate = true;
+    if (activeModalEntityId === entityId || (!reorderMode && isDomainRelevantToActiveTab(entityId, newState || oldState))) {
+      pendingContentRender = true;
+    }
+    if (renderThrottleTimer) { return; }
+    renderThrottleTimer = setTimeout(function () {
+      renderThrottleTimer = null;
+      var doBadges = pendingBadgeUpdate;
+      var doContent = pendingContentRender;
+      pendingBadgeUpdate = false;
+      pendingContentRender = false;
+      if (doBadges) { updateSidebarBadges(); }
+      if (activeModalEntityId) { renderDetailModal(); }
+      if (doContent && activeCameraIndex === -1 && !reorderMode && !document.hidden) {
+        var activeTag = document.activeElement ? document.activeElement.tagName : '';
+        if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
+          renderCurrentTab(true);
+        }
+      }
+    }, 280);
+  }
+
+  function renderCurrentTab(preserveFocus) {
+    var prevFocusId = preserveFocus ? TVNav.getCurrentFocusId() : null;
+
+    var titleEl = document.getElementById('section-title');
+    var subEl = document.getElementById('section-subtitle');
+    var actionsEl = document.getElementById('header-actions');
+    var filterEl = document.getElementById('filter-bar');
+    var bodyEl = document.getElementById('content-body');
+
+    actionsEl.innerHTML = '';
+    filterEl.innerHTML = '';
+    filterEl.className = 'filter-bar hidden';
+
+    if (!config.haToken && !config.refreshToken && activeTab !== 'settings') {
+      titleEl.textContent = 'Connect to Home Assistant';
+      subEl.textContent = 'Sign in with a QR code on your phone or your Home Assistant username & password.';
+      bodyEl.innerHTML =
+        '<div class="empty-state">' +
+          '<div class="empty-state-title">Not Signed In Yet</div>' +
+          '<div class="empty-state-desc">Open Settings to scan the QR code with your phone or sign in directly on the TV.</div>' +
+          '<div style="margin-top:28px;">' +
+            '<button id="goto-settings-btn" class="btn btn-primary focusable" data-focus-id="goto-settings">Sign In</button>' +
+          '</div>' +
+        '</div>';
+      var goBtn = document.getElementById('goto-settings-btn');
+      if (goBtn) {
+        goBtn.onclick = function () {
+          showConnectWizard = true;
+          switchTab('settings');
+        };
+      }
+      if (prevFocusId) { TVNav.focusById(prevFocusId); }
+      return;
+    }
+
+    if (activeTab === 'home') {
+      renderHomeTab(titleEl, subEl, actionsEl, bodyEl);
+    } else if (activeTab === 'lights') {
+      renderLightsTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
+    } else if (activeTab === 'fans') {
+      renderFansTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
+    } else if (activeTab === 'thermostats') {
+      renderThermostatsTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
+    } else if (activeTab === 'cameras') {
+      renderCamerasTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
+    } else if (activeTab === 'media') {
+      renderMediaTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
+    } else if (activeTab === 'security') {
+      renderSecurityTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
+    } else if (activeTab === 'routines') {
+      renderRoutinesTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
+    } else if (activeTab === 'vacuum') {
+      renderVacuumTab(titleEl, subEl, actionsEl, bodyEl);
+    } else if (activeTab === 'notifications') {
+      renderNotificationsTab(titleEl, subEl, actionsEl, bodyEl);
+    } else if (activeTab === 'settings') {
+      renderSettingsTab(titleEl, subEl, actionsEl, bodyEl);
+    }
+
+    if (prevFocusId) {
+      if (!TVNav.focusById(prevFocusId)) { TVNav.ensureFocus(); }
+    }
+  }
+
+  /* ==================== REORDER / DRAG & DROP HELPERS ==================== */
+  function getReorderOverlayHtml(entityId, category, focusPrefix) {
+    if (!reorderMode) { return ''; }
+    var isPicked = reorderPickedId === entityId;
+    var pickLabel = isPicked ? 'Picked (Cancel)' : (reorderPickedId ? 'Place Here' : 'Move');
+    return (
+      '<div class="reorder-controls">' +
+        '<button class="reorder-step-btn focusable" data-focus-id="' + focusPrefix + '-rml-' + escapeHtml(entityId) + '" data-reorder-step="-1" data-reorder-cat="' + category + '" data-reorder-id="' + escapeHtml(entityId) + '">&#9664;</button>' +
+        '<button class="reorder-step-btn pick-btn focusable' + (isPicked ? ' is-picked' : '') + '" data-focus-id="' + focusPrefix + '-rmp-' + escapeHtml(entityId) + '" data-reorder-pick="1" data-reorder-cat="' + category + '" data-reorder-id="' + escapeHtml(entityId) + '">' + pickLabel + '</button>' +
+        '<button class="reorder-step-btn focusable" data-focus-id="' + focusPrefix + '-rmr-' + escapeHtml(entityId) + '" data-reorder-step="1" data-reorder-cat="' + category + '" data-reorder-id="' + escapeHtml(entityId) + '">&#9654;</button>' +
+      '</div>'
+    );
+  }
+
+  function addReorderButtonsToHeader(actionsEl, category, itemCount) {
+    // Only show Done / Reset buttons while actively in iPhone-style Reorder Mode (zero clutter normally!)
+    if (!reorderMode || itemCount < 2) { return; }
+    var html =
+      '<button id="reorder-reset-btn" class="btn btn-ghost focusable" data-focus-id="reorder-reset">Reset Order</button>' +
+      '<button id="reorder-toggle-btn" class="btn btn-primary focusable" data-focus-id="reorder-toggle">Done</button>';
+    actionsEl.innerHTML += html;
+    var toggleBtn = document.getElementById('reorder-toggle-btn');
+    if (toggleBtn) {
+      toggleBtn.onclick = function () {
+        reorderMode = false;
+        reorderPickedId = null;
+        dragSourceId = null;
+        dragOverId = null;
+        renderCurrentTab(true);
+      };
+    }
+    var resetBtn = document.getElementById('reorder-reset-btn');
+    if (resetBtn) {
+      resetBtn.onclick = function () {
+        resetCategoryOrder(category);
+      };
+    }
+  }
+
+  function bindReorderInteractions(container, category, visibleIds) {
+    if (!reorderMode) {
+      if (container.id === 'content-body') { container.className = 'content-body'; }
+      return;
+    }
+    if (container.id === 'content-body') { container.className = 'content-body reorder-active'; }
+
+    var stepBtns = container.querySelectorAll('[data-reorder-step]');
+    for (var s = 0; s < stepBtns.length; s++) {
+      stepBtns[s].onclick = function (e) {
+        if (e && e.stopPropagation) { e.stopPropagation(); }
+        var eid = this.getAttribute('data-reorder-id');
+        var cat = this.getAttribute('data-reorder-cat') || category;
+        var delta = parseInt(this.getAttribute('data-reorder-step'), 10);
+        stepEntityInOrder(cat, visibleIds, eid, delta);
+      };
+    }
+
+    var pickBtns = container.querySelectorAll('[data-reorder-pick]');
+    for (var p = 0; p < pickBtns.length; p++) {
+      pickBtns[p].onclick = function (e) {
+        if (e && e.stopPropagation) { e.stopPropagation(); }
+        var eid = this.getAttribute('data-reorder-id');
+        var cat = this.getAttribute('data-reorder-cat') || category;
+        if (!reorderPickedId) {
+          reorderPickedId = eid;
+          showToast('Now click "Place Here" on any destination card');
+          renderCurrentTab(true);
+        } else if (reorderPickedId === eid) {
+          reorderPickedId = null;
+          renderCurrentTab(true);
+        } else {
+          moveEntityInOrder(cat, visibleIds, reorderPickedId, eid);
+          showToast('Moved item');
+        }
+      };
+    }
+
+    // Pointer-based Drag & Drop (works reliably on LG Magic Remote Air Mouse & desktop mouse)
+    var cards = container.querySelectorAll('.reorderable-card');
+    for (var i = 0; i < cards.length; i++) {
+      cards[i].onmousedown = function (e) {
+        if (e && e.target && e.target.tagName === 'BUTTON') { return; }
+        dragSourceId = this.getAttribute('data-order-id');
+        dragOverId = null;
+        if (this.className.indexOf('reorder-picked') === -1) {
+          this.className += ' reorder-picked';
+        }
+      };
+      cards[i].onmouseenter = function () {
+        if (!dragSourceId) { return; }
+        var tid = this.getAttribute('data-order-id');
+        if (tid && tid !== dragSourceId) {
+          dragOverId = tid;
+          if (this.className.indexOf('reorder-drop-over') === -1) {
+            this.className += ' reorder-drop-over';
+          }
+        }
+      };
+      cards[i].onmouseleave = function () {
+        this.className = this.className.replace(/\breorder-drop-over\b/g, '').replace(/\s+/g, ' ').trim();
+      };
+      cards[i].onmouseup = function () {
+        if (!dragSourceId) { return; }
+        var src = dragSourceId;
+        var dst = this.getAttribute('data-order-id') || dragOverId;
+        var cat = this.getAttribute('data-order-cat') || category;
+        dragSourceId = null;
+        dragOverId = null;
+        if (dst && dst !== src) {
+          moveEntityInOrder(cat, visibleIds, src, dst);
+          showToast('Reordered');
+        } else {
+          renderCurrentTab(true);
+        }
+      };
+    }
+  }
+
+  /* ==================== SHARED CARD BUILDERS ==================== */
+  function buildLightCardHtml(st, focusPrefix) {
+    var isOn = st.state === 'on';
+    var attrs = st.attributes || {};
+    var briPct = isOn && attrs.brightness !== undefined && attrs.brightness !== null
+      ? Math.max(1, Math.round((attrs.brightness / 255) * 100))
+      : (isOn ? 100 : 0);
+    var supportsDim = attrs.supported_color_modes &&
+      (attrs.supported_color_modes.indexOf('brightness') !== -1 ||
+       attrs.supported_color_modes.indexOf('color_temp') !== -1 ||
+       attrs.supported_color_modes.indexOf('hs') !== -1 ||
+       attrs.supported_color_modes.indexOf('rgb') !== -1 ||
+       attrs.supported_color_modes.indexOf('xy') !== -1);
+    var areaLabel = client.getAreaName(st.entity_id);
+
+    // Real RGB color glow if the light reports a visible rgb_color while ON
+    // Guard against near-black/very dim RGB values (e.g. [27,20,27]) so ON cards stay clearly lit
+    var cardStyle = '';
+    var iconStyle = '';
+    var fillStyle = 'width:' + briPct + '%;';
+    if (isOn && attrs.rgb_color && attrs.rgb_color.length === 3) {
+      var r = attrs.rgb_color[0], g = attrs.rgb_color[1], b = attrs.rgb_color[2];
+      var maxCh = Math.max(r, g, b);
+      if (maxCh >= 75) {
+        var lum = (0.299 * r + 0.587 * g + 0.114 * b);
+        var iconFg = lum > 150 ? '#0f172a' : '#ffffff';
+        cardStyle = ' style="border-color:rgba(' + r + ',' + g + ',' + b + ',0.5);background:linear-gradient(155deg, rgba(' + r + ',' + g + ',' + b + ',0.22) 0%, rgba(16,22,38,0.95) 75%);"';
+        iconStyle = ' style="background-color:rgb(' + r + ',' + g + ',' + b + ');color:' + iconFg + ';box-shadow:0 0 22px rgba(' + r + ',' + g + ',' + b + ',0.6);"';
+        fillStyle += 'background:rgb(' + r + ',' + g + ',' + b + ');';
+      }
+    }
+
+    var pickedCls = (reorderMode && reorderPickedId === st.entity_id) ? ' reorder-picked' : '';
+    return (
+      '<div class="tile-card reorderable-card' + (isOn ? ' is-on' : '') + pickedCls + '" data-order-id="' + escapeHtml(st.entity_id) + '"' + cardStyle + '>' +
+        getReorderOverlayHtml(st.entity_id, 'lights', focusPrefix) +
+        '<button class="tile-main-btn focusable" data-focus-id="' + focusPrefix + '-' + escapeHtml(st.entity_id) + '" data-entity-id="' + escapeHtml(st.entity_id) + '" data-domain="' + getDomain(st.entity_id) + '">' +
+          '<div class="tile-top">' +
+            '<div class="tile-icon"' + iconStyle + '>' + getEntityIconHtml(st, isOn ? 'lightbulb-on' : 'lightbulb') + '</div>' +
+            '<div class="tile-state-pill">' + (isOn ? (supportsDim ? briPct + '%' : 'ON') : 'OFF') + '</div>' +
+          '</div>' +
+          '<div class="tile-name">' + escapeHtml(getFriendlyName(st)) + '</div>' +
+          '<div class="tile-area">' + escapeHtml(areaLabel) + '</div>' +
+        '</button>' +
+        '<div class="tile-footer">' +
+          '<div class="brightness-track"><div class="brightness-fill" style="' + fillStyle + '"></div></div>' +
+          (supportsDim
+            ? '<button class="tile-adjust-btn focusable" data-focus-id="' + focusPrefix + '-adj-' + escapeHtml(st.entity_id) + '" data-adjust-id="' + escapeHtml(st.entity_id) + '" data-adjust-type="light">Adjust</button>'
+            : '') +
+          renderFavButton(st.entity_id, focusPrefix) +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildFanCardHtml(st, focusPrefix) {
+    var isOn = st.state === 'on';
+    var dom = getDomain(st.entity_id);
+    var attrs = st.attributes || {};
+    var pct = isOn && attrs.percentage !== undefined && attrs.percentage !== null
+      ? attrs.percentage
+      : (isOn ? 100 : 0);
+    var hasSpeed = dom === 'fan' && attrs.percentage !== undefined;
+
+    var pickedCls = (reorderMode && reorderPickedId === st.entity_id) ? ' reorder-picked' : '';
+    return (
+      '<div class="tile-card fan-card reorderable-card' + (isOn ? ' is-on' : '') + pickedCls + '" data-order-id="' + escapeHtml(st.entity_id) + '">' +
+        getReorderOverlayHtml(st.entity_id, 'fans', focusPrefix) +
+        '<button class="tile-main-btn focusable" data-focus-id="' + focusPrefix + '-' + escapeHtml(st.entity_id) + '" data-entity-id="' + escapeHtml(st.entity_id) + '" data-domain="' + dom + '">' +
+          '<div class="tile-top">' +
+            '<div class="tile-icon">' + getEntityIconHtml(st, 'fan') + '</div>' +
+            '<div class="tile-state-pill">' + (isOn ? (hasSpeed ? pct + '%' : 'ON') : 'OFF') + '</div>' +
+          '</div>' +
+          '<div class="tile-name">' + escapeHtml(getFriendlyName(st)) + '</div>' +
+          '<div class="tile-area">' + escapeHtml(client.getAreaName(st.entity_id)) + '</div>' +
+        '</button>' +
+        '<div class="tile-footer">' +
+          '<div class="brightness-track"><div class="brightness-fill" style="width:' + pct + '%;"></div></div>' +
+          (hasSpeed
+            ? '<button class="tile-adjust-btn focusable" data-focus-id="' + focusPrefix + '-adj-' + escapeHtml(st.entity_id) + '" data-adjust-id="' + escapeHtml(st.entity_id) + '" data-adjust-type="fan">Speed</button>'
+            : '') +
+          renderFavButton(st.entity_id, focusPrefix) +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildClimateCardHtml(st, focusPrefix) {
+    var attrs = st.attributes || {};
+    var curTemp = attrs.current_temperature !== undefined && attrs.current_temperature !== null
+      ? Math.round(attrs.current_temperature) + '\u00B0'
+      : '--';
+    var tInfo = getClimateTargetInfo(st);
+    var targetTemp = tInfo.display;
+    var targetCls = 'temp-value target' + (tInfo.kind === 'range' ? ' is-range' : '');
+    var hvacAction = getEffectiveHvacAction(st, tInfo);
+
+    var cardCls = '';
+    if (st.state === 'heat') { cardCls += ' mode-heat'; }
+    else if (st.state === 'cool') { cardCls += ' mode-cool'; }
+    else if (st.state === 'auto' || st.state === 'heat_cool') { cardCls += ' mode-auto'; }
+
+    if (hvacAction === 'heating') { cardCls += ' action-heating'; }
+    else if (hvacAction === 'cooling') { cardCls += ' action-cooling'; }
+
+    var badgeText = hvacAction;
+    if (st.state === 'off') { badgeText = 'OFF'; }
+    else if (hvacAction === 'heating') { badgeText = '\u25CF HEATING'; }
+    else if (hvacAction === 'cooling') { badgeText = '\u25CF COOLING'; }
+    else if (hvacAction === 'idle') { badgeText = 'IDLE \u00B7 ' + (st.state === 'heat_cool' ? 'AUTO' : st.state.toUpperCase()); }
+
+    var hvacModes = attrs.hvac_modes || ['off', 'heat', 'cool'];
+    var modeLabels = { off: 'Off', heat: 'Heat', cool: 'Cool', heat_cool: 'Heat/Cool', auto: 'Auto', dry: 'Dry', fan_only: 'Fan' };
+    var modeIcons = {
+      off: '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M13 3h-2v10h2V3zm4.83 2.17l-1.42 1.42C17.99 7.86 19 9.81 19 12c0 3.87-3.13 7-7 7s-7-3.13-7-7c0-2.19 1.01-4.14 2.58-5.42L6.17 5.17C4.23 6.82 3 9.26 3 12c0 4.97 4.03 9 9 9s9-4.03 9-9c0-2.74-1.23-5.18-3.17-6.83z"/></svg>',
+      heat: '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z"/></svg>',
+      cool: '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M22 11h-4.17l3.24-3.24-1.41-1.42L15 11h-2V9l4.66-4.66-1.42-1.41L13 6.17V2h-2v4.17L7.76 2.93 6.34 4.34 11 9v2H9L4.34 6.34 2.93 7.76 6.17 11H2v2h4.17l-3.24 3.24 1.41 1.42L9 13h2v2l-4.66 4.66 1.42 1.41L11 17.83V22h2v-4.17l3.24 3.24 1.42-1.41L13 15v-2h2l4.66 4.66 1.41-1.42L17.83 13H22v-2z"/></svg>',
+      heat_cool: '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8c-.45-.83-.7-1.79-.7-2.8 0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/></svg>',
+      auto: '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1.15-13h2.3l3.35 9.5h-2.15l-.65-2.05h-3.4l-.65 2.05H7.5L10.85 7zm.05 5.75h2.2L12 9.25l-1.1 3.5z"/></svg>',
+      dry: '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z"/></svg>',
+      fan_only: '<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M12 11c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1zm.11-8.98C9.04 2.01 7.6 4.28 8.85 6.8c.53 1.07 1.37 1.98 2.15 2.71-.91-.13-1.91-.11-2.97.32-2.52 1.02-4.8-.42-4.8 2.66 0 3.07 2.27 4.51 4.8 3.26 1.07-.53 1.98-1.37 2.71-2.15-.13.91-.11 1.91.32 2.97 1.02 2.52-.42 4.8 2.66 4.8 3.07 0 4.51-2.27 3.26-4.8-.53-1.07-1.37-1.98-2.15-2.71.91.13 1.91.11 2.97-.32 2.52-1.02 4.8.42 4.8-2.66 0-3.07-2.27-4.51-4.8-3.26-1.07.53-1.98 1.37-2.71 2.15.13-.91.11-1.91-.32-2.97-1.02-2.52.42-4.8-2.66-4.8z"/></svg>'
+    };
+    var modesHtml = '<div class="climate-modes">';
+    for (var mIdx = 0; mIdx < hvacModes.length; mIdx++) {
+      var mVal = hvacModes[mIdx];
+      var mLabel = modeLabels[mVal] || mVal;
+      var mContent = modeIcons[mVal] || escapeHtml(mLabel);
+      var mCls = 'climate-mode-btn focusable';
+      if (st.state === mVal) {
+        mCls += ' mode-active';
+        if (mVal === 'heat') { mCls += ' mode-active-heat'; }
+        else if (mVal === 'cool') { mCls += ' mode-active-cool'; }
+        else if (mVal === 'heat_cool' || mVal === 'auto') { mCls += ' mode-active-auto'; }
+      }
+      modesHtml += '<button class="' + mCls + '" title="' + escapeHtml(mLabel) + '" aria-label="' + escapeHtml(mLabel) + '" data-focus-id="' + focusPrefix + '-mode-' + escapeHtml(st.entity_id) + '-' + escapeHtml(mVal) + '" data-entity-id="' + escapeHtml(st.entity_id) + '" data-hvac-mode="' + escapeHtml(mVal) + '">' + mContent + '</button>';
+    }
+    modesHtml += '</div>';
+
+    var pickedCls = (reorderMode && reorderPickedId === st.entity_id) ? ' reorder-picked' : '';
+    return (
+      '<div class="climate-card reorderable-card' + cardCls + pickedCls + '" data-order-id="' + escapeHtml(st.entity_id) + '">' +
+        getReorderOverlayHtml(st.entity_id, 'thermostats', focusPrefix) +
+        '<div class="climate-header">' +
+          '<div class="climate-name"><span style="margin-right:10px;opacity:0.85;">' + getEntityIconHtml(st, 'thermometer') + '</span>' + escapeHtml(getFriendlyName(st)) + '</div>' +
+          '<div class="climate-header-right">' +
+            '<div class="climate-action-badge">' + escapeHtml(badgeText) + '</div>' +
+            renderFavButton(st.entity_id, focusPrefix) +
+          '</div>' +
+        '</div>' +
+        '<div class="climate-temps">' +
+          '<div class="temp-block">' +
+            '<span class="temp-label">Current</span>' +
+            '<span class="temp-value">' + curTemp + '</span>' +
+            (attrs.current_humidity !== undefined && attrs.current_humidity !== null
+              ? '<span class="temp-sub"><i class="mdi mdi-water-percent"></i> ' + Math.round(attrs.current_humidity) + '%</span>'
+              : '') +
+          '</div>' +
+          '<div class="temp-block target-block">' +
+            '<span class="temp-label">Target</span>' +
+            '<div class="target-stepper">' +
+              '<button class="climate-btn focusable" title="Decrease Temperature" data-focus-id="' + focusPrefix + '-down-' + escapeHtml(st.entity_id) + '" data-clim-action="down" data-entity-id="' + escapeHtml(st.entity_id) + '">&minus;</button>' +
+              '<span class="' + targetCls + '">' + targetTemp + '</span>' +
+              '<button class="climate-btn focusable" title="Increase Temperature" data-focus-id="' + focusPrefix + '-up-' + escapeHtml(st.entity_id) + '" data-clim-action="up" data-entity-id="' + escapeHtml(st.entity_id) + '">+</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        modesHtml +
+      '</div>'
+    );
+  }
+
+  function buildCameraCardHtml(st, idx, focusPrefix) {
+    var cached = cameraThumbCache[st.entity_id] || '';
+    var pickedCls = (reorderMode && reorderPickedId === st.entity_id) ? ' reorder-picked' : '';
+    return (
+      '<div class="camera-card reorderable-card' + pickedCls + '" id="cam-card-' + idx + '" data-order-id="' + escapeHtml(st.entity_id) + '">' +
+        getReorderOverlayHtml(st.entity_id, 'cameras', focusPrefix) +
+        '<button class="camera-thumb-btn focusable" data-focus-id="' + focusPrefix + '-' + escapeHtml(st.entity_id) + '" data-cam-index="' + idx + '">' +
+          '<div class="camera-placeholder" id="cam-ph-' + idx + '"' + (cached ? ' style="display:none;"' : '') + '>Loading...</div>' +
+          '<img class="camera-thumb" id="cam-img-' + idx + '"' + (cached ? ' src="' + escapeHtml(cached) + '"' : ' style="visibility:hidden;"') + ' alt="' + escapeHtml(getFriendlyName(st)) + '">' +
+          '<div class="camera-scrim">' +
+            '<div class="camera-name">' + escapeHtml(getFriendlyName(st)) + '</div>' +
+            '<div class="camera-status-pill">' + escapeHtml(st.state) + '</div>' +
+          '</div>' +
+        '</button>' +
+        '<div class="camera-refresh-ring" id="cam-ring-' + idx + '"></div>' +
+        (reorderMode ? '' : renderFavButton(st.entity_id, focusPrefix, 'camera-fav-float')) +
+      '</div>'
+    );
+  }
+
+  function buildMediaCardHtml(st, focusPrefix) {
+    var attrs = st.attributes || {};
+    var isPlaying = st.state === 'playing';
+    var isOn = st.state !== 'off' && st.state !== 'standby';
+    var ep = attrs.entity_picture;
+    var artUrl = null;
+    if (ep && typeof ep === 'string') {
+      var candidate = (ep.indexOf('http://') === 0 || ep.indexOf('https://') === 0) ? ep : (ep.indexOf('/') === 0 ? (client.haUrl + ep) : '');
+      if (isSafeUrl(candidate)) { artUrl = candidate; }
+    }
+    var fallbackIcon = attrs.device_class === 'tv' ? 'television' : 'speaker';
+    var artHtml = artUrl
+      ? '<img src="' + escapeHtml(artUrl) + '" alt="" onerror="this.style.display=\'none\'">'
+      : getEntityIconHtml(st, fallbackIcon);
+
+    var nowParts = [];
+    if (attrs.media_title) { nowParts.push(attrs.media_title); }
+    if (attrs.media_artist) { nowParts.push(attrs.media_artist); }
+    else if (attrs.app_name) { nowParts.push(attrs.app_name); }
+    else if (attrs.source) { nowParts.push(attrs.source); }
+    var nowText = nowParts.length > 0 ? nowParts.join(' \u00B7 ') : (st.state ? st.state.toUpperCase() : 'IDLE');
+
+    var cachedVol = (attrs.volume_level !== undefined && attrs.volume_level !== null)
+      ? attrs.volume_level
+      : (mediaVolCache.hasOwnProperty(st.entity_id) ? mediaVolCache[st.entity_id] : null);
+    var volPct = cachedVol !== null
+      ? Math.round(cachedVol * 100) + '%'
+      : '--';
+    var isMuted = !!attrs.is_volume_muted;
+    var pickedCls = (reorderMode && reorderPickedId === st.entity_id) ? ' reorder-picked' : '';
+
+    return (
+      '<div class="media-card reorderable-card' + (isPlaying ? ' is-playing' : '') + pickedCls + '" data-order-id="' + escapeHtml(st.entity_id) + '">' +
+        getReorderOverlayHtml(st.entity_id, 'media', focusPrefix) +
+        '<div class="media-top">' +
+          '<div class="media-art">' + artHtml + '</div>' +
+          '<div class="media-info">' +
+            '<div class="media-name">' + escapeHtml(getFriendlyName(st)) + '</div>' +
+            '<div class="media-now">' + escapeHtml(nowText) + '</div>' +
+          '</div>' +
+          '<div class="tile-state-pill">' + escapeHtml(st.state) + '</div>' +
+          renderFavButton(st.entity_id, focusPrefix) +
+        '</div>' +
+        '<div class="media-controls">' +
+          '<div class="media-btn-group">' +
+            '<button class="media-btn focusable" title="Power" data-focus-id="' + focusPrefix + '-mpwr-' + escapeHtml(st.entity_id) + '" data-media-act="power" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi mdi-power"></i></button>' +
+            '<button class="media-btn focusable" title="Previous" data-focus-id="' + focusPrefix + '-mprev-' + escapeHtml(st.entity_id) + '" data-media-act="prev" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi mdi-skip-previous"></i></button>' +
+            '<button class="media-btn play-primary focusable" title="Play / Pause" data-focus-id="' + focusPrefix + '-mplay-' + escapeHtml(st.entity_id) + '" data-media-act="play_pause" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi ' + (isPlaying ? 'mdi-pause' : 'mdi-play') + '"></i></button>' +
+            '<button class="media-btn focusable" title="Next" data-focus-id="' + focusPrefix + '-mnext-' + escapeHtml(st.entity_id) + '" data-media-act="next" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi mdi-skip-next"></i></button>' +
+          '</div>' +
+          '<div class="media-btn-group">' +
+            '<button class="media-btn focusable' + (isMuted ? ' is-muted' : '') + '" title="Mute" data-focus-id="' + focusPrefix + '-mmute-' + escapeHtml(st.entity_id) + '" data-media-act="mute" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi ' + (isMuted ? 'mdi-volume-off' : 'mdi-volume-high') + '"></i></button>' +
+            '<button class="media-btn focusable" title="Volume Down" data-focus-id="' + focusPrefix + '-mvdown-' + escapeHtml(st.entity_id) + '" data-media-act="vol_down" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi mdi-volume-minus"></i></button>' +
+            '<span class="media-vol-label">' + (isOn ? volPct : 'OFF') + '</span>' +
+            '<button class="media-btn focusable" title="Volume Up" data-focus-id="' + focusPrefix + '-mvup-' + escapeHtml(st.entity_id) + '" data-media-act="vol_up" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi mdi-volume-plus"></i></button>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildCoverCardHtml(st, focusPrefix) {
+    var isOpen = st.state === 'open' || st.state === 'opening';
+    var dc = st.attributes ? st.attributes.device_class : '';
+    var fallbackIcon = dc === 'garage' ? (isOpen ? 'garage-open' : 'garage') : (isOpen ? 'window-shutter-open' : 'window-shutter');
+    var pickedCls = (reorderMode && reorderPickedId === st.entity_id) ? ' reorder-picked' : '';
+    return (
+      '<div class="security-card reorderable-card ' + (isOpen ? 'is-open' : 'is-closed') + pickedCls + '" data-order-id="' + escapeHtml(st.entity_id) + '">' +
+        getReorderOverlayHtml(st.entity_id, 'security', focusPrefix) +
+        '<div class="security-top">' +
+          '<div class="security-title-row">' +
+            '<div class="security-icon">' + getEntityIconHtml(st, fallbackIcon) + '</div>' +
+            '<div class="media-info">' +
+              '<div class="tile-name">' + escapeHtml(getFriendlyName(st)) + '</div>' +
+              '<div class="tile-area">' + escapeHtml(st.state.toUpperCase()) + '</div>' +
+            '</div>' +
+          '</div>' +
+          renderFavButton(st.entity_id, focusPrefix) +
+        '</div>' +
+        '<div class="security-actions">' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-copen-' + escapeHtml(st.entity_id) + '" data-sec-dom="cover" data-sec-svc="open_cover" data-entity-id="' + escapeHtml(st.entity_id) + '">Open</button>' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-cstop-' + escapeHtml(st.entity_id) + '" data-sec-dom="cover" data-sec-svc="stop_cover" data-entity-id="' + escapeHtml(st.entity_id) + '">Stop</button>' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-cclose-' + escapeHtml(st.entity_id) + '" data-sec-dom="cover" data-sec-svc="close_cover" data-entity-id="' + escapeHtml(st.entity_id) + '">Close</button>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildLockCardHtml(st, focusPrefix) {
+    var isUnlocked = st.state === 'unlocked';
+    return (
+      '<div class="security-card ' + (isUnlocked ? 'is-open' : 'is-closed') + '">' +
+        '<div class="security-top">' +
+          '<div class="security-title-row">' +
+            '<div class="security-icon">' + getEntityIconHtml(st, isUnlocked ? 'lock-open-variant' : 'lock') + '</div>' +
+            '<div class="media-info">' +
+              '<div class="tile-name">' + escapeHtml(getFriendlyName(st)) + '</div>' +
+              '<div class="tile-area">' + escapeHtml(st.state.toUpperCase()) + '</div>' +
+            '</div>' +
+          '</div>' +
+          renderFavButton(st.entity_id, focusPrefix) +
+        '</div>' +
+        '<div class="security-actions">' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-lock-' + escapeHtml(st.entity_id) + '" data-sec-dom="lock" data-sec-svc="lock" data-entity-id="' + escapeHtml(st.entity_id) + '">Lock</button>' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-unlock-' + escapeHtml(st.entity_id) + '" data-sec-dom="lock" data-sec-svc="unlock" data-entity-id="' + escapeHtml(st.entity_id) + '">Unlock</button>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildAlarmCardHtml(st, focusPrefix) {
+    var isAlert = st.state === 'triggered' || st.state === 'pending';
+    return (
+      '<div class="security-card ' + (isAlert ? 'is-open' : 'is-closed') + '">' +
+        '<div class="security-top">' +
+          '<div class="security-title-row">' +
+            '<div class="security-icon">' + getEntityIconHtml(st, 'shield-home') + '</div>' +
+            '<div class="media-info">' +
+              '<div class="tile-name">' + escapeHtml(getFriendlyName(st)) + '</div>' +
+              '<div class="tile-area">' + escapeHtml(st.state.replace(/_/g, ' ').toUpperCase()) + '</div>' +
+            '</div>' +
+          '</div>' +
+          renderFavButton(st.entity_id, focusPrefix) +
+        '</div>' +
+        '<div class="security-actions">' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-ahome-' + escapeHtml(st.entity_id) + '" data-sec-dom="alarm_control_panel" data-sec-svc="alarm_arm_home" data-entity-id="' + escapeHtml(st.entity_id) + '">Arm Home</button>' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-aaway-' + escapeHtml(st.entity_id) + '" data-sec-dom="alarm_control_panel" data-sec-svc="alarm_arm_away" data-entity-id="' + escapeHtml(st.entity_id) + '">Arm Away</button>' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-adis-' + escapeHtml(st.entity_id) + '" data-sec-dom="alarm_control_panel" data-sec-svc="alarm_disarm" data-entity-id="' + escapeHtml(st.entity_id) + '">Disarm</button>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildRoutineCardHtml(st, focusPrefix) {
+    var dom = getDomain(st.entity_id);
+    var fallbackIcon = dom === 'scene' ? 'palette' : 'script-text-play';
+    var pickedCls = (reorderMode && reorderPickedId === st.entity_id) ? ' reorder-picked' : '';
+    return (
+      '<div class="routine-card reorderable-card' + pickedCls + '" data-order-id="' + escapeHtml(st.entity_id) + '">' +
+        getReorderOverlayHtml(st.entity_id, 'routines', focusPrefix) +
+        '<button class="tile-main-btn focusable" data-focus-id="' + focusPrefix + '-' + escapeHtml(st.entity_id) + '" data-routine-id="' + escapeHtml(st.entity_id) + '" data-routine-dom="' + dom + '">' +
+          '<div class="tile-top">' +
+            '<div class="tile-icon">' + getEntityIconHtml(st, fallbackIcon) + '</div>' +
+            '<div class="tile-state-pill">' + (dom === 'scene' ? 'SCENE' : 'RUN') + '</div>' +
+          '</div>' +
+          '<div class="tile-name">' + escapeHtml(getFriendlyName(st)) + '</div>' +
+        '</button>' +
+        '<div class="tile-footer">' +
+          '<span class="tile-area">' + (dom === 'scene' ? 'Tap to activate' : 'Tap to run') + '</span>' +
+          renderFavButton(st.entity_id, focusPrefix) +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildVacuumCardHtml(st, focusPrefix) {
+    var attrs = st.attributes || {};
+    var isCleaning = st.state === 'cleaning';
+    var bat = attrs.battery_level !== undefined && attrs.battery_level !== null ? (Math.round(attrs.battery_level) + '%') : '--';
+    var fanSpd = attrs.fan_speed || '--';
+    return (
+      '<div class="vacuum-card' + (isCleaning ? ' is-cleaning' : '') + '">' +
+        '<div class="security-top">' +
+          '<div class="security-title-row">' +
+            '<div class="security-icon" style="background-color:rgba(56,189,248,0.18);color:#38bdf8;">' + getEntityIconHtml(st, 'robot-vacuum') + '</div>' +
+            '<div class="media-info">' +
+              '<div class="climate-name">' + escapeHtml(getFriendlyName(st)) + '</div>' +
+              '<div class="tile-area">' + escapeHtml((st.state || 'unknown').toUpperCase()) + '</div>' +
+            '</div>' +
+          '</div>' +
+          renderFavButton(st.entity_id, focusPrefix) +
+        '</div>' +
+        '<div class="vacuum-meta-row">' +
+          '<div class="vacuum-stat"><div class="temp-label">Battery</div><div style="font-size:30px;font-weight:700;margin-top:2px;"><i class="mdi mdi-battery"></i> ' + escapeHtml(bat) + '</div></div>' +
+          '<div class="vacuum-stat"><div class="temp-label">Suction</div><div style="font-size:26px;font-weight:600;color:#cbd5e1;margin-top:4px;text-transform:capitalize;">' + escapeHtml(fanSpd) + '</div></div>' +
+        '</div>' +
+        '<div class="security-actions">' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-vstart-' + escapeHtml(st.entity_id) + '" data-sec-dom="vacuum" data-sec-svc="start" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi mdi-play"></i> Start</button>' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-vpause-' + escapeHtml(st.entity_id) + '" data-sec-dom="vacuum" data-sec-svc="pause" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi mdi-pause"></i> Pause</button>' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-vloc-' + escapeHtml(st.entity_id) + '" data-sec-dom="vacuum" data-sec-svc="locate" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi mdi-map-marker"></i> Locate</button>' +
+          '<button class="security-action-btn focusable" data-focus-id="' + focusPrefix + '-vdock-' + escapeHtml(st.entity_id) + '" data-sec-dom="vacuum" data-sec-svc="return_to_base" data-entity-id="' + escapeHtml(st.entity_id) + '"><i class="mdi mdi-home-import-outline"></i> Dock</button>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function bindTileAndClimateControls(container) {
+    var mainBtns = container.querySelectorAll('.tile-main-btn');
+    for (var m = 0; m < mainBtns.length; m++) {
+      mainBtns[m].onclick = function () {
+        if (reorderMode) { return; }
+        var eid = this.getAttribute('data-entity-id');
+        if (!eid) { return; }
+        var dom = this.getAttribute('data-domain') || getDomain(eid) || 'light';
+        client.callService(dom, 'toggle', { entity_id: eid }, function (err) {
+          if (err) { showToast('Toggle failed: ' + (err.message || eid)); }
+        });
+      };
+    }
+
+    var adjBtns = container.querySelectorAll('.tile-adjust-btn');
+    for (var x = 0; x < adjBtns.length; x++) {
+      adjBtns[x].onclick = function () {
+        if (reorderMode) { return; }
+        openDetailModal(this.getAttribute('data-adjust-type') || 'light', this.getAttribute('data-adjust-id'));
+      };
+    }
+
+    var climBtns = container.querySelectorAll('.climate-btn');
+    for (var b = 0; b < climBtns.length; b++) {
+      climBtns[b].onclick = function () {
+        var eid = this.getAttribute('data-entity-id');
+        var act = this.getAttribute('data-clim-action');
+        var st = client.states[eid];
+        if (!st) { return; }
+        var attrs = st.attributes || {};
+        var info = getClimateTargetInfo(st);
+
+        if (act === 'up' || act === 'down') {
+          if (info.kind === 'off' || info.kind === 'none') {
+            showToast('Select Heat, Cool, or Auto to adjust temperature');
+            return;
+          }
+          var delta = (act === 'up' ? 1 : -1) * info.step;
+          if (info.kind === 'range') {
+            var nextLow = Math.max(info.min, Math.min(info.max, info.low + delta));
+            var nextHigh = Math.max(info.min, Math.min(info.max, info.high + delta));
+            attrs.target_temp_low = nextLow;
+            attrs.target_temp_high = nextHigh;
+            client.callService('climate', 'set_temperature', {
+              entity_id: eid,
+              target_temp_low: nextLow,
+              target_temp_high: nextHigh
+            }, function (err) {
+              if (err) { showToast('Failed to set temperature'); }
+            });
+            showToast(getFriendlyName(st) + ' set to ' + nextLow + '\u00B0\u2013' + nextHigh + '\u00B0');
+            renderCurrentTab(true);
+          } else {
+            var nextTemp = Math.max(info.min, Math.min(info.max, info.value + delta));
+            if (info.kind === 'heat_low') {
+              attrs.target_temp_low = nextTemp;
+            } else if (info.kind === 'cool_high') {
+              attrs.target_temp_high = nextTemp;
+              attrs.temperature = nextTemp;
+            } else {
+              attrs.temperature = nextTemp;
+            }
+            client.callService('climate', 'set_temperature', {
+              entity_id: eid,
+              temperature: nextTemp
+            }, function (err) {
+              if (err) { showToast('Failed to set temperature'); }
+            });
+            showToast(getFriendlyName(st) + ' set to ' + nextTemp + '\u00B0');
+            renderCurrentTab(true);
+          }
+        }
+      };
+    }
+
+    var modeBtns = container.querySelectorAll('.climate-mode-btn');
+    for (var mb = 0; mb < modeBtns.length; mb++) {
+      modeBtns[mb].onclick = function () {
+        var eid = this.getAttribute('data-entity-id');
+        var mode = this.getAttribute('data-hvac-mode');
+        var st = client.states[eid];
+        client.callService('climate', 'set_hvac_mode', {
+          entity_id: eid,
+          hvac_mode: mode
+        });
+        showToast((st ? getFriendlyName(st) : eid) + ' mode: ' + mode.replace('_', '/'));
+      };
+    }
+
+    var camBtns = container.querySelectorAll('.camera-thumb-btn');
+    for (var c = 0; c < camBtns.length; c++) {
+      camBtns[c].onclick = function () {
+        if (reorderMode) { return; }
+        var idx = parseInt(this.getAttribute('data-cam-index'), 10);
+        openCameraModal(idx);
+      };
+    }
+
+    var mediaBtns = container.querySelectorAll('[data-media-act]');
+    for (var mbi = 0; mbi < mediaBtns.length; mbi++) {
+      mediaBtns[mbi].onclick = function () {
+        if (reorderMode) { return; }
+        var eid = this.getAttribute('data-entity-id');
+        var act = this.getAttribute('data-media-act');
+        var st = client.states[eid];
+        var attrs = st ? (st.attributes || {}) : {};
+        var name = st ? getFriendlyName(st) : eid;
+        var feats = attrs.supported_features || 0;
+        var hasVolSet = (feats & 4) !== 0;
+        var hasVolStep = (feats & 1024) !== 0;
+        var hasPlay = (feats & 16384) !== 0;
+        var hasPause = (feats & 1) !== 0;
+        var soundOut = (attrs.sound_output || '').toLowerCase();
+        var useStepForExternal = hasVolStep && (soundOut.indexOf('external') !== -1 || soundOut.indexOf('optical') !== -1 || soundOut.indexOf('arc') !== -1);
+
+        function onMediaErr(label) {
+          return function (err) {
+            if (err) { showToast(name + ': ' + (err.message || (label + ' failed')), 4000); }
+          };
+        }
+
+        if (act === 'power') {
+          var pSvc = (st && (st.state === 'off' || st.state === 'standby')) ? 'turn_on' : 'turn_off';
+          if ((pSvc === 'turn_on' && (feats & 128) === 0) || (pSvc === 'turn_off' && (feats & 256) === 0)) {
+            pSvc = 'toggle';
+          }
+          client.callService('media_player', pSvc, { entity_id: eid }, onMediaErr('Power'));
+          showToast(name + ': ' + (pSvc === 'turn_on' ? 'Turning on' : (pSvc === 'turn_off' ? 'Turning off' : 'Power toggle')));
+        } else if (act === 'play_pause') {
+          var ppSvc = 'media_play_pause';
+          if (st && st.state === 'playing' && hasPause) {
+            ppSvc = 'media_pause';
+          } else if ((!st || st.state !== 'playing') && hasPlay) {
+            ppSvc = 'media_play';
+          }
+          client.callService('media_player', ppSvc, { entity_id: eid }, onMediaErr('Play/Pause'));
+          showToast(name + ': ' + (ppSvc === 'media_pause' ? 'Pause' : 'Play'));
+        } else if (act === 'prev') {
+          client.callService('media_player', 'media_previous_track', { entity_id: eid }, onMediaErr('Previous'));
+          showToast(name + ': Previous track');
+        } else if (act === 'next') {
+          client.callService('media_player', 'media_next_track', { entity_id: eid }, onMediaErr('Next'));
+          showToast(name + ': Next track');
+        } else if (act === 'mute') {
+          var nextMuted = !attrs.is_volume_muted;
+          client.callService('media_player', 'volume_mute', { entity_id: eid, is_volume_muted: nextMuted }, onMediaErr('Mute'));
+          showToast(name + ': ' + (nextMuted ? 'Muted' : 'Unmuted'));
+        } else if (act === 'vol_up' || act === 'vol_down') {
+          var step = act === 'vol_up' ? 0.05 : -0.05;
+          var curVol = (attrs.volume_level !== undefined && attrs.volume_level !== null)
+            ? attrs.volume_level
+            : (mediaVolCache.hasOwnProperty(eid) ? mediaVolCache[eid] : null);
+
+          if (!useStepForExternal && hasVolSet && (curVol !== null || !hasVolStep)) {
+            var baseVol = curVol !== null ? curVol : (act === 'vol_up' ? 0.30 : 0.30);
+            var nextVol = Math.max(0, Math.min(1, Math.round((baseVol + step) * 100) / 100));
+            mediaVolCache[eid] = nextVol;
+            attrs.volume_level = nextVol;
+            client.callService('media_player', 'volume_set', { entity_id: eid, volume_level: nextVol }, onMediaErr('Volume'));
+            showToast(name + ' volume: ' + Math.round(nextVol * 100) + '%');
+            renderCurrentTab(true);
+          } else if (hasVolStep) {
+            var vSvc = act === 'vol_up' ? 'volume_up' : 'volume_down';
+            client.callService('media_player', vSvc, { entity_id: eid }, onMediaErr('Volume'));
+            showToast(name + ': ' + (act === 'vol_up' ? 'Volume +' : 'Volume -'));
+          } else {
+            showToast(name + ' does not support volume control');
+          }
+        }
+      };
+    }
+
+    var secBtns = container.querySelectorAll('[data-sec-svc]');
+    for (var sbi = 0; sbi < secBtns.length; sbi++) {
+      secBtns[sbi].onclick = function () {
+        var dom = this.getAttribute('data-sec-dom');
+        var svc = this.getAttribute('data-sec-svc');
+        var eid = this.getAttribute('data-entity-id');
+        var st = client.states[eid];
+        client.callService(dom, svc, { entity_id: eid }, function (err) {
+          if (err) { showToast('Action failed: ' + (err.message || svc)); }
+        });
+        showToast((st ? getFriendlyName(st) : eid) + ': ' + svc.replace(/_/g, ' '));
+      };
+    }
+
+    var routBtns = container.querySelectorAll('[data-routine-id]');
+    for (var rbi = 0; rbi < routBtns.length; rbi++) {
+      routBtns[rbi].onclick = function () {
+        if (reorderMode) { return; }
+        var eid = this.getAttribute('data-routine-id');
+        var dom = this.getAttribute('data-routine-dom');
+        var st = client.states[eid];
+        client.callService(dom, 'turn_on', { entity_id: eid }, function (err) {
+          if (err) { showToast('Failed to run: ' + (err.message || eid)); }
+        });
+        showToast('Running: ' + (st ? getFriendlyName(st) : eid));
+      };
+    }
+
+    // Allow clicking anywhere on the card body (outside sub-buttons) to activate the card's main button
+    var tileCards = container.querySelectorAll('.tile-card, .routine-card');
+    for (var tc = 0; tc < tileCards.length; tc++) {
+      tileCards[tc].onclick = function (e) {
+        if (reorderMode) { return; }
+        var t = e && e.target;
+        while (t && t !== this) {
+          if (t.tagName === 'BUTTON') { return; }
+          t = t.parentNode;
+        }
+        var mainBtn = this.querySelector('.tile-main-btn');
+        if (mainBtn && mainBtn.onclick) {
+          mainBtn.onclick.call(mainBtn, e);
+        }
+      };
+    }
+
+    bindFavButtons(container);
+  }
+
+  /* ==================== HOME OVERVIEW TAB ==================== */
+  function renderHomeTab(titleEl, subEl, actionsEl, bodyEl) {
+    var allLights = getLightEntities();
+    var allFans = getFanEntities();
+    var allClimates = getClimateEntities();
+    var allCams = getCameraEntities();
+
+    var lightsOn = 0;
+    var lightsOnIds = [];
+    for (var i = 0; i < allLights.length; i++) {
+      if (allLights[i].state === 'on') {
+        lightsOn++;
+        var lId = allLights[i].entity_id;
+        if (getDomain(lId) === 'light' || isLightNamedSwitch(lId, allLights[i])) {
+          lightsOnIds.push(lId);
+        }
+      }
+    }
+
+    var fansOn = 0;
+    for (var f = 0; f < allFans.length; f++) {
+      if (allFans[f].state === 'on') { fansOn++; }
+    }
+
+    var activeHvac = 0;
+    var mainTemp = '--';
+    for (var c = 0; c < allClimates.length; c++) {
+      var ti = getClimateTargetInfo(allClimates[c]);
+      var act = getEffectiveHvacAction(allClimates[c], ti);
+      if (act === 'heating' || act === 'cooling') { activeHvac++; }
+      if (c === 0 && allClimates[c].attributes && allClimates[c].attributes.current_temperature !== undefined) {
+        mainTemp = Math.round(allClimates[c].attributes.current_temperature) + '\u00B0';
+      }
+    }
+
+    var hr = new Date().getHours();
+    var greet = hr < 12 ? 'Good Morning' : (hr < 18 ? 'Good Afternoon' : 'Good Evening');
+    titleEl.textContent = greet;
+    subEl.textContent = 'Live overview of your favorite controls and home status';
+
+    if (lightsOnIds.length > 0 && !reorderMode) {
+      actionsEl.innerHTML = '<button id="home-lights-off" class="btn btn-danger focusable" data-focus-id="home-all-off">All Lights Off (' + lightsOnIds.length + ')</button>';
+      document.getElementById('home-lights-off').onclick = function () {
+        client.callService('homeassistant', 'turn_off', { entity_id: lightsOnIds });
+        showToast('Turning off ' + lightsOnIds.length + ' light(s)');
+      };
+    }
+    if (reorderMode) {
+      actionsEl.innerHTML += '<button id="home-reorder-done" class="btn btn-primary focusable" data-focus-id="home-reorder-done">Done</button>';
+      document.getElementById('home-reorder-done').onclick = function () {
+        reorderMode = false;
+        reorderPickedId = null;
+        dragSourceId = null;
+        dragOverId = null;
+        renderCurrentTab(true);
+      };
+    }
+
+    var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cards, click Move &rarr; Place Here, or use &#9664; &#9654;. Press Done or Back when finished.</span></div>' : '';
+
+    // 0. Open Garage Door Alert Banner (if any garage door is open!)
+    var allCovers = getCoverEntities();
+    var openGarages = [];
+    for (var og = 0; og < allCovers.length; og++) {
+      if (allCovers[og].state === 'open' || allCovers[og].state === 'opening') {
+        openGarages.push(getFriendlyName(allCovers[og]));
+      }
+    }
+    if (openGarages.length > 0) {
+      html += '<button class="alert-banner focusable" data-focus-id="home-garage-alert" data-jump="security"><span><i class="mdi mdi-garage-alert" style="margin-right:10px;"></i> Open: ' + escapeHtml(openGarages.join(', ')) + '</span><span>Manage &rsaquo;</span></button>';
+    }
+
+    // 1. Glance Strip
+    html +=
+      '<div class="glance-row">' +
+        '<button class="glance-chip focusable" data-focus-id="glance-lights" data-jump="lights">' +
+          '<div class="glance-icon lights"><i class="mdi mdi-lightbulb-on"></i></div>' +
+          '<div><div class="glance-value">' + lightsOn + ' On</div><div class="glance-label">' + allLights.length + ' total lights</div></div>' +
+        '</button>' +
+        '<button class="glance-chip focusable" data-focus-id="glance-climate" data-jump="thermostats">' +
+          '<div class="glance-icon climate"><i class="mdi mdi-thermometer"></i></div>' +
+          '<div><div class="glance-value">' + mainTemp + '</div><div class="glance-label">' + (activeHvac > 0 ? activeHvac + ' zone(s) running' : allClimates.length + ' zones idle') + '</div></div>' +
+        '</button>' +
+        '<button class="glance-chip focusable" data-focus-id="glance-fans" data-jump="fans">' +
+          '<div class="glance-icon fans"><i class="mdi mdi-fan"></i></div>' +
+          '<div><div class="glance-value">' + fansOn + ' On</div><div class="glance-label">' + allFans.length + ' fan(s)</div></div>' +
+        '</button>' +
+        '<button class="glance-chip focusable' + (notificationsList.length > 0 ? ' alert-active' : '') + '" data-focus-id="glance-alerts" data-jump="notifications">' +
+          '<div class="glance-icon alerts"><i class="mdi mdi-bell"></i></div>' +
+          '<div><div class="glance-value">' + notificationsList.length + '</div><div class="glance-label">' + (notificationsList.length === 1 ? 'Notification' : 'Notifications') + '</div></div>' +
+        '</button>' +
+      '</div>';
+
+    // 2. Favorite Lights & Fans (fallback to ON lights or Living Room lights)
+    var quickLights = [];
+    for (var ql = 0; ql < allLights.length; ql++) {
+      if (isFavorite(allLights[ql].entity_id)) { quickLights.push({ type: 'light', st: allLights[ql] }); }
+    }
+    for (var qf = 0; qf < allFans.length; qf++) {
+      if (isFavorite(allFans[qf].entity_id)) { quickLights.push({ type: 'fan', st: allFans[qf] }); }
+    }
+    var quickTitle = 'Favorite Lights & Fans';
+    if (quickLights.length === 0) {
+      quickTitle = lightsOn > 0 ? 'Active Lights' : 'Living Room Lights';
+      for (var fl = 0; fl < allLights.length && quickLights.length < 4; fl++) {
+        var area = client.getAreaName(allLights[fl].entity_id).toLowerCase();
+        if ((lightsOn > 0 && allLights[fl].state === 'on') || (lightsOn === 0 && area === config.defaultArea)) {
+          quickLights.push({ type: 'light', st: allLights[fl] });
+        }
+      }
+    }
+    if (quickLights.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">' + quickTitle + '</div><button class="home-section-link focusable" data-focus-id="home-more-lights" data-jump="lights">All Lights &rsaquo;</button></div><div id="home-grid-lights" class="card-grid">';
+      for (var qi = 0; qi < quickLights.length; qi++) {
+        html += quickLights[qi].type === 'fan'
+          ? buildFanCardHtml(quickLights[qi].st, 'home')
+          : buildLightCardHtml(quickLights[qi].st, 'home');
+      }
+      html += '</div>';
+    }
+
+    // 3. Favorite Thermostats (fallback to first 2 zones)
+    var quickClimates = [];
+    for (var qc = 0; qc < allClimates.length; qc++) {
+      if (isFavorite(allClimates[qc].entity_id)) { quickClimates.push(allClimates[qc]); }
+    }
+    var climTitle = 'Favorite Thermostats';
+    if (quickClimates.length === 0) {
+      climTitle = 'Climate';
+      for (var dc = 0; dc < allClimates.length && quickClimates.length < 2; dc++) {
+        quickClimates.push(allClimates[dc]);
+      }
+    }
+    if (quickClimates.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">' + climTitle + '</div><button class="home-section-link focusable" data-focus-id="home-more-clim" data-jump="thermostats">All Thermostats &rsaquo;</button></div><div id="home-grid-thermostats" class="card-grid">';
+      for (var qci = 0; qci < quickClimates.length; qci++) {
+        html += buildClimateCardHtml(quickClimates[qci], 'home');
+      }
+      html += '</div>';
+    }
+
+    // 4. Favorite Cameras (up to 3 in Home overview, fallback to first 3)
+    var quickCams = [];
+    for (var qcm = 0; qcm < allCams.length; qcm++) {
+      if (isFavorite(allCams[qcm].entity_id)) { quickCams.push(allCams[qcm]); }
+    }
+    var camTitle = 'Favorite Cameras';
+    if (quickCams.length === 0) {
+      camTitle = 'Cameras';
+      for (var dcm = 0; dcm < allCams.length && quickCams.length < 3; dcm++) {
+        quickCams.push(allCams[dcm]);
+      }
+    }
+    cameraEntityIds = [];
+    if (quickCams.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">' + camTitle + '</div><button class="home-section-link focusable" data-focus-id="home-more-cams" data-jump="cameras">All Cameras &rsaquo;</button></div><div id="home-grid-cameras" class="card-grid">';
+      for (var qck = 0; qck < quickCams.length; qck++) {
+        cameraEntityIds.push(quickCams[qck].entity_id);
+        html += buildCameraCardHtml(quickCams[qck], qck, 'homecam');
+      }
+      html += '</div>';
+    }
+
+    // 5. Favorited Media, Routines, Garages/Locks, or Vacuum on Home
+    var favMedia = [];
+    var allMedia = getMediaEntities();
+    for (var fm = 0; fm < allMedia.length; fm++) {
+      if (isFavorite(allMedia[fm].entity_id)) { favMedia.push(allMedia[fm]); }
+    }
+    if (favMedia.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">Favorite Media</div><button class="home-section-link focusable" data-focus-id="home-more-media" data-jump="media">All Media &rsaquo;</button></div><div id="home-grid-media" class="card-grid">';
+      for (var fmi = 0; fmi < favMedia.length; fmi++) { html += buildMediaCardHtml(favMedia[fmi], 'homemedia'); }
+      html += '</div>';
+    }
+
+    var favRoutines = [];
+    var allRoutines = getRoutineEntities();
+    for (var fr = 0; fr < allRoutines.length; fr++) {
+      if (isFavorite(allRoutines[fr].entity_id)) { favRoutines.push(allRoutines[fr]); }
+    }
+    if (favRoutines.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">Favorite Routines</div><button class="home-section-link focusable" data-focus-id="home-more-rout" data-jump="routines">All Routines &rsaquo;</button></div><div id="home-grid-routines" class="card-grid">';
+      for (var fri = 0; fri < favRoutines.length; fri++) { html += buildRoutineCardHtml(favRoutines[fri], 'homerout'); }
+      html += '</div>';
+    }
+
+    var favCovers = [];
+    for (var fc = 0; fc < allCovers.length; fc++) {
+      if (isFavorite(allCovers[fc].entity_id)) { favCovers.push(allCovers[fc]); }
+    }
+    if (favCovers.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">Favorite Doors &amp; Garages</div><button class="home-section-link focusable" data-focus-id="home-more-sec" data-jump="security">Doors &amp; Security &rsaquo;</button></div><div id="home-grid-security" class="card-grid">';
+      for (var fci = 0; fci < favCovers.length; fci++) { html += buildCoverCardHtml(favCovers[fci], 'homecov'); }
+      html += '</div>';
+    }
+
+    var favVacs = [];
+    var allVacs = getVacuumEntities();
+    for (var fv = 0; fv < allVacs.length; fv++) {
+      if (isFavorite(allVacs[fv].entity_id)) { favVacs.push(allVacs[fv]); }
+    }
+    if (favVacs.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">Vacuum</div><button class="home-section-link focusable" data-focus-id="home-more-vac" data-jump="vacuum">Vacuum &rsaquo;</button></div><div class="card-grid">';
+      for (var fvi = 0; fvi < favVacs.length; fvi++) { html += buildVacuumCardHtml(favVacs[fvi], 'homevac'); }
+      html += '</div>';
+    }
+
+    bodyEl.innerHTML = html;
+    bodyEl.className = reorderMode ? 'content-body reorder-active' : 'content-body';
+
+    if (reorderMode) {
+      var homeSections = [
+        { elId: 'home-grid-lights', cat: 'lights', list: quickLights.map ? null : quickLights },
+        { elId: 'home-grid-thermostats', cat: 'thermostats', items: quickClimates },
+        { elId: 'home-grid-cameras', cat: 'cameras', items: quickCams },
+        { elId: 'home-grid-media', cat: 'media', items: favMedia },
+        { elId: 'home-grid-routines', cat: 'routines', items: favRoutines },
+        { elId: 'home-grid-security', cat: 'security', items: favCovers }
+      ];
+      for (var hs = 0; hs < homeSections.length; hs++) {
+        var sec = homeSections[hs];
+        var gEl = document.getElementById(sec.elId);
+        if (!gEl) { continue; }
+        var ids = [];
+        if (sec.elId === 'home-grid-lights') {
+          for (var hl = 0; hl < quickLights.length; hl++) {
+            if (quickLights[hl].type === 'light') { ids.push(quickLights[hl].st.entity_id); }
+          }
+        } else {
+          for (var hi = 0; hi < sec.items.length; hi++) { ids.push(sec.items[hi].entity_id); }
+        }
+        bindReorderInteractions(gEl, sec.cat, ids);
+      }
+    }
+
+    var jumpBtns = bodyEl.querySelectorAll('[data-jump]');
+    for (var jb = 0; jb < jumpBtns.length; jb++) {
+      jumpBtns[jb].onclick = function () {
+        switchTab(this.getAttribute('data-jump'));
+      };
+    }
+
+    bindTileAndClimateControls(bodyEl);
+
+    if (cameraEntityIds.length > 0) {
+      startCameraGridLoop();
+    }
+  }
+
+  /* ==================== LIGHTS ==================== */
+  function renderLightsTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
+    var allLights = getLightEntities();
+    var onCount = 0;
+    var areaMap = {};
+    var areaNames = [];
+
+    for (var i = 0; i < allLights.length; i++) {
+      if (allLights[i].state === 'on') { onCount++; }
+      var area = client.getAreaName(allLights[i].entity_id);
+      if (!areaMap[area]) {
+        areaMap[area] = 0;
+        areaNames.push(area);
+      }
+      areaMap[area]++;
+    }
+
+    areaNames.sort(function (a, b) {
+      var al = a.toLowerCase();
+      var bl = b.toLowerCase();
+      if (al === config.defaultArea) { return -1; }
+      if (bl === config.defaultArea) { return 1; }
+      if (a === 'Other') { return 1; }
+      if (b === 'Other') { return -1; }
+      return al < bl ? -1 : (al > bl ? 1 : 0);
+    });
+
+    var favCount = countFavoritesIn(allLights);
+    if (selectedLightFilter === null) {
+      if (favCount > 0) {
+        selectedLightFilter = '__fav__';
+      } else {
+        var foundDefault = null;
+        for (var d = 0; d < areaNames.length; d++) {
+          if (areaNames[d].toLowerCase() === config.defaultArea) {
+            foundDefault = areaNames[d];
+            break;
+          }
+        }
+        selectedLightFilter = foundDefault || (onCount > 0 ? '__on__' : '__all__');
+      }
+    } else if (selectedLightFilter === '__fav__' && favCount === 0) {
+      selectedLightFilter = '__all__';
+    }
+
+    titleEl.textContent = 'Lights';
+    subEl.textContent = onCount + ' of ' + allLights.length + ' lights currently on';
+
+    var pills = [
+      { id: '__fav__', label: '\u2605 Favorites (' + favCount + ')', isFav: true },
+      { id: '__on__', label: 'On Now (' + onCount + ')' },
+      { id: '__all__', label: 'All (' + allLights.length + ')' }
+    ];
+    for (var a = 0; a < areaNames.length; a++) {
+      pills.push({ id: areaNames[a], label: areaNames[a] + ' (' + areaMap[areaNames[a]] + ')' });
+    }
+
+    var pillHtml = '';
+    for (var p = 0; p < pills.length; p++) {
+      var isAct = selectedLightFilter === pills[p].id;
+      var pCls = 'filter-pill focusable' + (pills[p].isFav ? ' fav-pill' : '') + (isAct ? ' active' : '');
+      pillHtml += '<button class="' + pCls + '" data-focus-id="lfilter-' + p + '" data-filter="' + escapeHtml(pills[p].id) + '">' + escapeHtml(pills[p].label) + '</button>';
+    }
+    filterEl.innerHTML = pillHtml;
+    filterEl.className = 'filter-bar';
+
+    var pillBtns = filterEl.querySelectorAll('.filter-pill');
+    for (var pb = 0; pb < pillBtns.length; pb++) {
+      pillBtns[pb].onclick = function () {
+        selectedLightFilter = this.getAttribute('data-filter');
+        renderCurrentTab(true);
+      };
+    }
+
+    var shown = [];
+    var shownOnIds = [];
+    for (var j = 0; j < allLights.length; j++) {
+      var l = allLights[j];
+      var lArea = client.getAreaName(l.entity_id);
+      if (selectedLightFilter === '__all__' ||
+          (selectedLightFilter === '__fav__' && isFavorite(l.entity_id)) ||
+          (selectedLightFilter === '__on__' && l.state === 'on') ||
+          selectedLightFilter === lArea) {
+        shown.push(l);
+        if (l.state === 'on' && (getDomain(l.entity_id) === 'light' || isLightNamedSwitch(l.entity_id, l))) {
+          shownOnIds.push(l.entity_id);
+        }
+      }
+    }
+
+    if (shownOnIds.length > 0 && !reorderMode) {
+      actionsEl.innerHTML = '<button id="lights-off-btn" class="btn btn-danger focusable" data-focus-id="lights-all-off">Turn Off Shown (' + shownOnIds.length + ')</button>';
+      document.getElementById('lights-off-btn').onclick = function () {
+        client.callService('homeassistant', 'turn_off', { entity_id: shownOnIds });
+        showToast('Turning off ' + shownOnIds.length + ' light(s)');
+      };
+    }
+    addReorderButtonsToHeader(actionsEl, 'lights', shown.length);
+
+    if (shown.length === 0) {
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No lights in this view</div><div class="empty-state-desc">Tap the star icon on any light to add it to Favorites, or select another room above.</div></div>';
+      return;
+    }
+
+    var shownIds = [];
+    var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cards with Air Mouse, click Move &rarr; Place Here, or use &#9664; &#9654; buttons.</span></div>' : '';
+    html += '<div class="card-grid">';
+    for (var k = 0; k < shown.length; k++) {
+      shownIds.push(shown[k].entity_id);
+      html += buildLightCardHtml(shown[k], 'light');
+    }
+    html += '</div>';
+    bodyEl.innerHTML = html;
+    bindTileAndClimateControls(bodyEl);
+    bindReorderInteractions(bodyEl, 'lights', shownIds);
+  }
+
+  /* ==================== FANS ==================== */
+  function renderFansTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
+    var allFans = getFanEntities();
+    var onCount = 0;
+    for (var i = 0; i < allFans.length; i++) {
+      if (allFans[i].state === 'on') { onCount++; }
+    }
+    var favCount = countFavoritesIn(allFans);
+    if (selectedFanFilter === null) {
+      selectedFanFilter = favCount > 0 ? '__fav__' : '__all__';
+    } else if (selectedFanFilter === '__fav__' && favCount === 0) {
+      selectedFanFilter = '__all__';
+    }
+
+    titleEl.textContent = 'Fans';
+    subEl.textContent = onCount + ' of ' + allFans.length + ' fans running';
+
+    filterEl.innerHTML =
+      '<button class="filter-pill fav-pill focusable' + (selectedFanFilter === '__fav__' ? ' active' : '') + '" data-focus-id="ffilter-0" data-filter="__fav__">\u2605 Favorites (' + favCount + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedFanFilter === '__all__' ? ' active' : '') + '" data-focus-id="ffilter-1" data-filter="__all__">All (' + allFans.length + ')</button>';
+    filterEl.className = 'filter-bar';
+    var fPills = filterEl.querySelectorAll('.filter-pill');
+    for (var fp = 0; fp < fPills.length; fp++) {
+      fPills[fp].onclick = function () {
+        selectedFanFilter = this.getAttribute('data-filter');
+        renderCurrentTab(true);
+      };
+    }
+
+    var fans = [];
+    for (var fi = 0; fi < allFans.length; fi++) {
+      if (selectedFanFilter === '__all__' || isFavorite(allFans[fi].entity_id)) {
+        fans.push(allFans[fi]);
+      }
+    }
+    addReorderButtonsToHeader(actionsEl, 'fans', fans.length);
+
+    if (fans.length === 0) {
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No fans in this view</div><div class="empty-state-desc">Tap the star icon on any fan to add it to Favorites, or switch to All above.</div></div>';
+      return;
+    }
+
+    var fanIds = [];
+    var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cards with Air Mouse, click Move &rarr; Place Here, or use &#9664; &#9654; buttons.</span></div>' : '';
+    html += '<div class="card-grid">';
+    for (var k = 0; k < fans.length; k++) {
+      fanIds.push(fans[k].entity_id);
+      html += buildFanCardHtml(fans[k], 'fan');
+    }
+    html += '</div>';
+    bodyEl.innerHTML = html;
+    bindTileAndClimateControls(bodyEl);
+    bindReorderInteractions(bodyEl, 'fans', fanIds);
+  }
+
+  /* ==================== THERMOSTATS ==================== */
+  function renderThermostatsTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
+    var allClimates = getClimateEntities();
+    var favCount = countFavoritesIn(allClimates);
+    if (selectedThermostatFilter === null) {
+      selectedThermostatFilter = favCount > 0 ? '__fav__' : '__all__';
+    } else if (selectedThermostatFilter === '__fav__' && favCount === 0) {
+      selectedThermostatFilter = '__all__';
+    }
+
+    titleEl.textContent = 'Thermostats';
+    subEl.textContent = allClimates.length + ' climate zones';
+
+    filterEl.innerHTML =
+      '<button class="filter-pill fav-pill focusable' + (selectedThermostatFilter === '__fav__' ? ' active' : '') + '" data-focus-id="tfilter-0" data-filter="__fav__">\u2605 Favorites (' + favCount + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedThermostatFilter === '__all__' ? ' active' : '') + '" data-focus-id="tfilter-1" data-filter="__all__">All (' + allClimates.length + ')</button>';
+    filterEl.className = 'filter-bar';
+    var tPills = filterEl.querySelectorAll('.filter-pill');
+    for (var tp = 0; tp < tPills.length; tp++) {
+      tPills[tp].onclick = function () {
+        selectedThermostatFilter = this.getAttribute('data-filter');
+        renderCurrentTab(true);
+      };
+    }
+
+    var climates = [];
+    for (var ci = 0; ci < allClimates.length; ci++) {
+      if (selectedThermostatFilter === '__all__' || isFavorite(allClimates[ci].entity_id)) {
+        climates.push(allClimates[ci]);
+      }
+    }
+    addReorderButtonsToHeader(actionsEl, 'thermostats', climates.length);
+
+    if (climates.length === 0) {
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No thermostats in this view</div><div class="empty-state-desc">Tap the star icon on any thermostat to add it to Favorites, or switch to All above.</div></div>';
+      return;
+    }
+
+    var climIds = [];
+    var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cards with Air Mouse, click Move &rarr; Place Here, or use &#9664; &#9654; buttons.</span></div>' : '';
+    html += '<div class="card-grid">';
+    for (var i = 0; i < climates.length; i++) {
+      climIds.push(climates[i].entity_id);
+      html += buildClimateCardHtml(climates[i], 'clim');
+    }
+    html += '</div>';
+    bodyEl.innerHTML = html;
+    bindTileAndClimateControls(bodyEl);
+    bindReorderInteractions(bodyEl, 'thermostats', climIds);
+  }
+
+  /* ==================== CAMERAS ==================== */
+  function renderCamerasTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
+    var allCams = getCameraEntities();
+    var favCount = countFavoritesIn(allCams);
+    if (selectedCameraFilter === null) {
+      selectedCameraFilter = favCount > 0 ? '__fav__' : '__all__';
+    } else if (selectedCameraFilter === '__fav__' && favCount === 0) {
+      selectedCameraFilter = '__all__';
+    }
+
+    titleEl.textContent = 'Cameras';
+    subEl.textContent = allCams.length + ' cameras \u2014 select any preview for live view';
+
+    filterEl.innerHTML =
+      '<button class="filter-pill fav-pill focusable' + (selectedCameraFilter === '__fav__' ? ' active' : '') + '" data-focus-id="cfilter-0" data-filter="__fav__">\u2605 Favorites (' + favCount + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedCameraFilter === '__all__' ? ' active' : '') + '" data-focus-id="cfilter-1" data-filter="__all__">All (' + allCams.length + ')</button>';
+    filterEl.className = 'filter-bar';
+    var cPills = filterEl.querySelectorAll('.filter-pill');
+    for (var cp = 0; cp < cPills.length; cp++) {
+      cPills[cp].onclick = function () {
+        selectedCameraFilter = this.getAttribute('data-filter');
+        stopCameraPolling();
+        renderCurrentTab(true);
+      };
+    }
+
+    var cams = [];
+    cameraEntityIds = [];
+    for (var i = 0; i < allCams.length; i++) {
+      if (selectedCameraFilter === '__all__' || isFavorite(allCams[i].entity_id)) {
+        cams.push(allCams[i]);
+        cameraEntityIds.push(allCams[i].entity_id);
+      }
+    }
+
+    if (!reorderMode) {
+      actionsEl.innerHTML = '<button id="cams-refresh-btn" class="btn btn-dark focusable" data-focus-id="cams-refresh">Refresh</button>';
+      document.getElementById('cams-refresh-btn').onclick = function () {
+        startCameraGridLoop();
+        showToast('Refreshing visible cameras...');
+      };
+    }
+    addReorderButtonsToHeader(actionsEl, 'cameras', cams.length);
+
+    if (cams.length === 0) {
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No cameras in this view</div><div class="empty-state-desc">Tap the star icon on any camera to add it to Favorites, or switch to All above.</div></div>';
+      return;
+    }
+
+    var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cameras with Air Mouse, click Move &rarr; Place Here, or use &#9664; &#9654; buttons.</span></div>' : '';
+    html += '<div class="card-grid">';
+    for (var k = 0; k < cams.length; k++) {
+      html += buildCameraCardHtml(cams[k], k, 'cam');
+    }
+    html += '</div>';
+    bodyEl.innerHTML = html;
+    bindTileAndClimateControls(bodyEl);
+    bindReorderInteractions(bodyEl, 'cameras', cameraEntityIds);
+
+    startCameraGridLoop();
+  }
+
+  function isCardInViewport(idx) {
+    var scrollEl = document.getElementById('content-scroll');
+    var cardEl = document.getElementById('cam-card-' + idx);
+    if (!scrollEl || !cardEl) { return true; }
+    var sRect = scrollEl.getBoundingClientRect();
+    var cRect = cardEl.getBoundingClientRect();
+    return cRect.bottom >= (sRect.top - 140) && cRect.top <= (sRect.bottom + 140);
+  }
+
+  function loadSingleCameraSnapshot(idx, eid, mySeq, onComplete) {
+    var img = document.getElementById('cam-img-' + idx);
+    var ph = document.getElementById('cam-ph-' + idx);
+    if (!img) { onComplete(); return; }
+    var nowTs = new Date().getTime();
+
+    function loadUrl(finalUrl, onFail) {
+      var loader = new Image();
+      activeThumbLoaders.push(loader);
+      var doneFlag = false;
+      function detachLoader() {
+        var idxL = activeThumbLoaders.indexOf(loader);
+        if (idxL !== -1) { activeThumbLoaders.splice(idxL, 1); }
+        loader.onload = null;
+        loader.onerror = null;
+        loader.src = '';
+      }
+      var guard = setTimeout(function () {
+        if (!doneFlag) {
+          doneFlag = true;
+          detachLoader();
+          if (onFail) { onFail(); } else {
+            cameraFailCooldown[eid] = new Date().getTime() + 25000;
+            onComplete();
+          }
+        }
+      }, 4500);
+
+      loader.onload = function () {
+        if (doneFlag) { return; }
+        doneFlag = true;
+        clearTimeout(guard);
+        delete cameraFailCooldown[eid];
+        if (mySeq === cameraRefreshSeq && document.body.contains(img)) {
+          cameraThumbCache[eid] = finalUrl;
+          img.src = finalUrl;
+          img.style.visibility = 'visible';
+          if (ph) { ph.style.display = 'none'; }
+          flashCameraRefreshRing(idx);
+        }
+        detachLoader();
+        onComplete();
+      };
+      loader.onerror = function () {
+        if (doneFlag) { return; }
+        doneFlag = true;
+        clearTimeout(guard);
+        detachLoader();
+        if (onFail) {
+          onFail();
+        } else {
+          cameraFailCooldown[eid] = new Date().getTime() + 25000;
+          if (ph && img.style.visibility === 'hidden') {
+            ph.style.display = 'flex';
+            ph.textContent = 'Unavailable';
+          }
+          onComplete();
+        }
+      };
+      loader.src = finalUrl;
+    }
+
+    function loadFromHa() {
+      var st = client.states[eid];
+      var ep = st && st.attributes ? st.attributes.entity_picture : null;
+      if (ep && ep.indexOf('/') === 0) {
+        var sep = ep.indexOf('?') === -1 ? '?' : '&';
+        loadUrl(client.haUrl + ep + sep + 'time=' + nowTs, null);
+      } else {
+        client.signPath('/api/camera_proxy/' + eid, 60, function (err, url) {
+          if (err || !url) {
+            if (ph && img.style.visibility === 'hidden') { ph.textContent = 'Unavailable'; }
+            onComplete();
+            return;
+          }
+          loadUrl(url, null);
+        });
+      }
+    }
+
+    if (config.go2rtcUrl && isSafeUrl(config.go2rtcUrl)) {
+      var slug = eid.replace(/^camera\./, '');
+      var g2Url = config.go2rtcUrl + '/api/frame.jpeg?src=' + encodeURIComponent(slug) + '&t=' + nowTs;
+      loadUrl(g2Url, loadFromHa);
+    } else {
+      loadFromHa();
+    }
+  }
+
+  // Continuous rolling parallel refresher for Cameras screen:
+  // Keeps 4 parallel workers (with go2rtc) or 2 parallel workers (HA fallback)
+  // sequentially cycling through all visible cameras so every camera stays as fresh as possible.
+  function startContinuousCameraRefresh() {
+    if (!client || !client.connected || reorderMode || document.hidden || activeCameraIndex !== -1) { return; }
+    var mySeq = ++cameraRefreshSeq;
+    var hasGo2rtc = !!(config.go2rtcUrl && isSafeUrl(config.go2rtcUrl));
+    var maxWorkers = hasGo2rtc ? 4 : 2;
+    var pauseBetweenMs = hasGo2rtc ? 180 : 500;
+    var cursor = 0;
+    var inFlightMap = {};
+
+    function getVisibleIndices() {
+      var vis = [];
+      for (var i = 0; i < cameraEntityIds.length; i++) {
+        if (isCardInViewport(i)) { vis.push(i); }
+      }
+      return vis;
+    }
+
+    function pickNextVisibleIdx() {
+      var vis = getVisibleIndices();
+      if (vis.length === 0) { return -1; }
+      var now = new Date().getTime();
+      for (var tries = 0; tries < vis.length; tries++) {
+        var candidate = vis[cursor % vis.length];
+        cursor = (cursor + 1) % vis.length;
+        var cid = cameraEntityIds[candidate];
+        if (!inFlightMap[candidate] && (!cameraFailCooldown[cid] || now >= cameraFailCooldown[cid])) {
+          return candidate;
+        }
+      }
+      return -1;
+    }
+
+    function runWorker() {
+      if (mySeq !== cameraRefreshSeq || activeTab !== 'cameras' || activeCameraIndex !== -1 || reorderMode || document.hidden) {
+        return;
+      }
+      var idx = pickNextVisibleIdx();
+      if (idx === -1) {
+        setTimeout(runWorker, 350);
+        return;
+      }
+      inFlightMap[idx] = true;
+      loadSingleCameraSnapshot(idx, cameraEntityIds[idx], mySeq, function () {
+        delete inFlightMap[idx];
+        if (mySeq === cameraRefreshSeq && activeTab === 'cameras' && activeCameraIndex === -1 && !reorderMode && !document.hidden) {
+          setTimeout(runWorker, pauseBetweenMs);
+        }
+      });
+    }
+
+    var visCount = getVisibleIndices().length;
+    var workers = Math.min(maxWorkers, Math.max(1, visCount));
+    for (var w = 0; w < workers; w++) {
+      // Stagger worker starts by 90ms so frames update smoothly in sequence rather than all at once
+      (function (delay) {
+        setTimeout(runWorker, delay);
+      })(w * 90);
+    }
+  }
+
+  // Single-pass visible thumbnail refresher (used on Home overview tab)
+  function refreshCameraThumbnails() {
+    if (!client || !client.connected || reorderMode || document.hidden) { return; }
+    var mySeq = ++cameraRefreshSeq;
+    var queue = [];
+
+    for (var i = 0; i < cameraEntityIds.length; i++) {
+      if (isCardInViewport(i)) {
+        queue.push({ idx: i, eid: cameraEntityIds[i] });
+      }
+    }
+    if (queue.length === 0) { return; }
+
+    var inFlight = 0;
+    var hasGo2rtc = !!(config.go2rtcUrl && isSafeUrl(config.go2rtcUrl));
+    var MAX_CONCURRENT = hasGo2rtc ? 3 : 2;
+    cameraThumbInFlight = true;
+
+    function nextItem() {
+      if (mySeq !== cameraRefreshSeq || activeCameraIndex !== -1 || reorderMode || document.hidden) {
+        cameraThumbInFlight = false;
+        return;
+      }
+      if (activeTab !== 'cameras' && activeTab !== 'home') {
+        cameraThumbInFlight = false;
+        return;
+      }
+      while (inFlight < MAX_CONCURRENT && queue.length > 0) {
+        var job = queue.shift();
+        inFlight++;
+        loadSingleCameraSnapshot(job.idx, job.eid, mySeq, function () {
+          inFlight--;
+          nextItem();
+        });
+      }
+      if (inFlight === 0 && queue.length === 0) {
+        cameraThumbInFlight = false;
+      }
+    }
+
+    nextItem();
+  }
+
+  function openCameraModal(index) {
+    if (index < 0 || index >= cameraEntityIds.length) { return; }
+    stopCameraPolling();
+    activeCameraIndex = index;
+    var modal = document.getElementById('camera-modal');
+    modal.className = 'camera-modal';
+    TVNav.setScope(modal);
+    TVNav.focusById('cam-close');
+    loadActiveCameraStream();
+  }
+
+  function stopActiveCameraMedia() {
+    if (cameraFullSnapTimer) {
+      clearInterval(cameraFullSnapTimer);
+      cameraFullSnapTimer = null;
+    }
+    if (activeHls) {
+      try { activeHls.destroy(); } catch (e) {}
+      activeHls = null;
+    }
+    var videoEl = document.getElementById('camera-full-video');
+    var imgEl = document.getElementById('camera-full-img');
+    if (videoEl) {
+      videoEl.onplaying = null;
+      videoEl.oncanplay = null;
+      videoEl.ontimeupdate = null;
+      videoEl.onerror = null;
+      try {
+        videoEl.pause();
+        videoEl.innerHTML = '';
+        videoEl.removeAttribute('src');
+        videoEl.load();
+      } catch (e) {}
+      videoEl.className = 'camera-full-video hidden';
+    }
+    if (imgEl) {
+      imgEl.onload = null;
+      imgEl.onerror = null;
+      imgEl.src = '';
+      imgEl.className = 'camera-full-img hidden';
+    }
+  }
+
+  function updateCameraMuteButton() {
+    var btn = document.getElementById('cam-mute-btn');
+    var videoEl = document.getElementById('camera-full-video');
+    if (videoEl) { videoEl.muted = cameraMuted; }
+    if (btn) {
+      btn.innerHTML = '<i class="mdi ' + (cameraMuted ? 'mdi-volume-off' : 'mdi-volume-high') + '"></i>';
+    }
+  }
+
+  function updateCameraModeButtons() {
+    updateCameraMuteButton();
+    var btns = document.querySelectorAll('.cam-mode-pill');
+    for (var i = 0; i < btns.length; i++) {
+      var m = btns[i].getAttribute('data-cam-mode');
+      var cls = btns[i].className.replace(/\bactive\b/g, '').replace(/\s+/g, ' ').trim();
+      if (m === cameraStreamMode) { cls += ' active'; }
+      btns[i].className = cls;
+    }
+  }
+
+  function loadActiveCameraStream() {
+    if (activeCameraIndex < 0 || activeCameraIndex >= cameraEntityIds.length) { return; }
+    var mySeq = ++cameraLoadSeq;
+    stopActiveCameraMedia();
+    updateCameraModeButtons();
+
+    var eid = cameraEntityIds[activeCameraIndex];
+    var st = client.states[eid];
+    var titleEl = document.getElementById('camera-full-title');
+    var counterEl = document.getElementById('camera-full-counter');
+    var livePill = document.getElementById('camera-live-pill');
+    var videoEl = document.getElementById('camera-full-video');
+    var imgEl = document.getElementById('camera-full-img');
+    var loadEl = document.getElementById('camera-full-loading');
+
+    titleEl.textContent = st ? getFriendlyName(st) : eid;
+    counterEl.textContent = (activeCameraIndex + 1) + ' / ' + cameraEntityIds.length;
+    loadEl.textContent = cameraStreamMode === 'fullres'
+      ? 'Loading full-res feed...'
+      : (cameraStreamMode === 'mjpeg' ? 'Loading low-res stream...' : 'Requesting HLS stream...');
+    loadEl.style.display = 'block';
+
+    function startFullResSnapshotLoop() {
+      if (mySeq !== cameraLoadSeq) { return; }
+      stopActiveCameraMedia();
+      if (livePill) { livePill.textContent = 'FULL-RES'; }
+      imgEl.className = 'camera-full-img';
+
+      function fetchFrame() {
+        if (mySeq !== cameraLoadSeq || activeCameraIndex === -1) { return; }
+        var curSt = client.states[eid];
+        var ep = curSt && curSt.attributes ? curSt.attributes.entity_picture : null;
+        if (ep) {
+          var sep = ep.indexOf('?') === -1 ? '?' : '&';
+          var url = client.haUrl + ep + sep + 'time=' + (new Date().getTime());
+          var pre = new Image();
+          pre.onload = function () {
+            if (mySeq !== cameraLoadSeq) { return; }
+            imgEl.src = url;
+            loadEl.style.display = 'none';
+          };
+          pre.onerror = function () {
+            if (mySeq !== cameraLoadSeq) { return; }
+            if (loadEl.style.display !== 'none') { loadEl.textContent = 'Camera feed unavailable'; }
+          };
+          pre.src = url;
+        } else {
+          client.signPath('/api/camera_proxy/' + eid, 60, function (err, url) {
+            if (mySeq !== cameraLoadSeq || err || !url) { return; }
+            imgEl.onload = function () { loadEl.style.display = 'none'; };
+            imgEl.src = url;
+          });
+        }
+      }
+
+      fetchFrame();
+      cameraFullSnapTimer = setInterval(fetchFrame, 1500);
+    }
+
+    function startLowResMjpegStream() {
+      if (mySeq !== cameraLoadSeq) { return; }
+      stopActiveCameraMedia();
+      if (livePill) { livePill.textContent = 'LOW-RES'; }
+      imgEl.className = 'camera-full-img';
+      client.signPath('/api/camera_proxy_stream/' + eid, 600, function (err, url) {
+        if (mySeq !== cameraLoadSeq) { return; }
+        if (err || !url) {
+          startFullResSnapshotLoop();
+          return;
+        }
+        imgEl.onload = function () {
+          if (mySeq !== cameraLoadSeq) { return; }
+          loadEl.style.display = 'none';
+        };
+        imgEl.onerror = function () {
+          if (mySeq !== cameraLoadSeq) { return; }
+          startFullResSnapshotLoop();
+        };
+        imgEl.src = url;
+      });
+    }
+
+    function playDirectMp4(mp4Url, label, onFail) {
+      if (mySeq !== cameraLoadSeq) { return; }
+      stopActiveCameraMedia();
+      if (livePill) { livePill.textContent = label || 'LIVE'; }
+      videoEl.className = 'camera-full-video';
+      loadEl.textContent = label + ': Connecting...';
+      loadEl.style.display = 'block';
+
+      var started = false;
+      var lastStage = 'mp4:connect';
+      var fallbackTimeout = setTimeout(function () {
+        if (mySeq === cameraLoadSeq && !started) {
+          onFail('timeout (' + lastStage + ', rs=' + videoEl.readyState + ')');
+        }
+      }, 6000);
+
+      function markStarted() {
+        if (mySeq !== cameraLoadSeq || started) { return; }
+        started = true;
+        clearTimeout(fallbackTimeout);
+        loadEl.style.display = 'none';
+      }
+
+      videoEl.onplaying = markStarted;
+      videoEl.oncanplay = function () {
+        if (mySeq !== cameraLoadSeq) { return; }
+        lastStage = 'mp4:canplay';
+        try {
+          var p = videoEl.play();
+          if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+        } catch (e) {}
+      };
+      videoEl.ontimeupdate = function () {
+        if (videoEl.currentTime > 0) { markStarted(); }
+      };
+      videoEl.onerror = function () {
+        if (mySeq !== cameraLoadSeq || started) { return; }
+        clearTimeout(fallbackTimeout);
+        var errCode = videoEl.error ? videoEl.error.code : '?';
+        onFail('mp4 error code ' + errCode);
+      };
+
+      videoEl.muted = cameraMuted;
+      videoEl.src = mp4Url;
+      try {
+        videoEl.load();
+        var playRes = videoEl.play();
+        if (playRes && typeof playRes.catch === 'function') {
+          playRes.catch(function () {
+            if (!cameraMuted) {
+              cameraMuted = true;
+              updateCameraMuteButton();
+              try { videoEl.play(); } catch (e2) {}
+            }
+          });
+        }
+      } catch (e) {
+        clearTimeout(fallbackTimeout);
+        onFail(e.message);
+      }
+    }
+
+    function playHlsUrl(hlsUrl, label, preferNative, onFail) {
+      if (mySeq !== cameraLoadSeq) { return; }
+      stopActiveCameraMedia();
+      if (livePill) { livePill.textContent = label || 'HLS LIVE'; }
+      videoEl.className = 'camera-full-video';
+
+      var started = false;
+      var recoveredOnce = false;
+      var lastStage = 'init';
+      var fallbackTimeout = setTimeout(function () {
+        if (mySeq === cameraLoadSeq && !started) {
+          onFail('timeout (' + lastStage + ')');
+        }
+      }, 10000);
+
+      function markStarted() {
+        if (mySeq !== cameraLoadSeq || started) { return; }
+        started = true;
+        clearTimeout(fallbackTimeout);
+        loadEl.style.display = 'none';
+      }
+
+      function nudgePlayFromBuffer() {
+        if (mySeq !== cameraLoadSeq || started) { return; }
+        try {
+          if (videoEl.buffered && videoEl.buffered.length > 0) {
+            var bStart = videoEl.buffered.start(0);
+            var bEnd = videoEl.buffered.end(videoEl.buffered.length - 1);
+            lastStage = 'buf ' + bStart.toFixed(1) + '-' + bEnd.toFixed(1) + 's';
+            loadEl.textContent = label + ': ' + lastStage;
+            if (videoEl.currentTime < bStart + 0.02) {
+              videoEl.currentTime = bStart + 0.05;
+            }
+          }
+          var p = videoEl.play();
+          if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+        } catch (e) {}
+      }
+
+      videoEl.onplaying = markStarted;
+      videoEl.oncanplay = nudgePlayFromBuffer;
+      videoEl.ontimeupdate = function () {
+        if (videoEl.currentTime > 0) { markStarted(); }
+      };
+
+      // Use hls.js MSE for H.264 MPEG-TS streams unless preferNative is set (e.g. 4K HEVC/H.265 on LG TV hardware)
+      if (!preferNative && global.Hls && global.Hls.isSupported()) {
+        lastStage = 'manifest';
+        loadEl.textContent = label + ': Loading stream...';
+        try {
+          activeHls = new global.Hls({
+            enableWorker: false,
+            lowLatencyMode: false,
+            startPosition: -1,
+            backBufferLength: 6,
+            liveSyncDurationCount: 1,
+            liveMaxLatencyDurationCount: 4,
+            maxBufferLength: 4,
+            maxMaxBufferLength: 10,
+            maxBufferHole: 2.5,
+            manifestLoadingTimeOut: 8000,
+            fragLoadingTimeOut: 8000
+          });
+          activeHls.on(global.Hls.Events.MANIFEST_PARSED, function () {
+            if (mySeq !== cameraLoadSeq) { return; }
+            lastStage = 'buffering';
+            loadEl.textContent = label + ': Starting video...';
+            nudgePlayFromBuffer();
+          });
+          activeHls.on(global.Hls.Events.BUFFER_APPENDED, nudgePlayFromBuffer);
+          activeHls.on(global.Hls.Events.FRAG_BUFFERED, nudgePlayFromBuffer);
+          activeHls.on(global.Hls.Events.ERROR, function (event, data) {
+            if (mySeq !== cameraLoadSeq || !data) { return; }
+            var code = data.response && data.response.code !== undefined ? (' HTTP ' + data.response.code) : '';
+            lastStage = (data.details || data.type) + code;
+            if (!data.fatal) { return; }
+            if (!recoveredOnce && data.type === global.Hls.ErrorTypes.MEDIA_ERROR) {
+              recoveredOnce = true;
+              activeHls.recoverMediaError();
+              return;
+            }
+            clearTimeout(fallbackTimeout);
+            onFail(lastStage);
+          });
+          activeHls.loadSource(hlsUrl);
+          activeHls.attachMedia(videoEl);
+          return;
+        } catch (e) {
+          if (activeHls) {
+            try { activeHls.destroy(); } catch (e2) {}
+            activeHls = null;
+          }
+        }
+      }
+
+      // Native LG webOS hardware <video> HLS player (supports both H.264 and 4K HEVC/H.265 MPEG-TS!)
+      lastStage = 'native';
+      loadEl.textContent = label + ': Connecting hardware player...';
+      videoEl.onerror = function () {
+        if (mySeq !== cameraLoadSeq) { return; }
+        clearTimeout(fallbackTimeout);
+        onFail('native video error');
+      };
+      videoEl.innerHTML = '<source src="' + escapeHtml(hlsUrl) + '" type="application/vnd.apple.mpegurl">';
+      try {
+        videoEl.load();
+        var playRes = videoEl.play();
+        if (playRes && typeof playRes.catch === 'function') { playRes.catch(function () {}); }
+      } catch (e) {
+        clearTimeout(fallbackTimeout);
+        onFail(e.message);
+      }
+    }
+
+    if (cameraStreamMode === 'fullres') {
+      startFullResSnapshotLoop();
+      return;
+    }
+
+    var camSlug = eid.replace(/^camera\./, '');
+
+    if (cameraStreamMode === 'mjpeg') {
+      // Live SD: prefer go2rtc MP4 with audio, then pure H.264 video-only MP4 (works even if TV rejects audio track or camera has no mic), then HA MJPEG
+      if (config.go2rtcUrl) {
+        var sdMp4Url = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug);
+        var sdVideoOnlyUrl = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug) + '&video=h264';
+        playDirectMp4(sdMp4Url, 'LIVE SD', function (r1) {
+          playDirectMp4(sdVideoOnlyUrl, 'LIVE SD', function (r2) {
+            showToast('Live SD (' + r1 + ' / ' + r2 + ') \u2014 using HA stream', 4500);
+            startLowResMjpegStream();
+          });
+        });
+        return;
+      }
+      startLowResMjpegStream();
+      return;
+    }
+
+    // Live HD: prefer go2rtc HD MP4 (with audio -> video-only -> SD video-only), then HA MJPEG
+    if (config.go2rtcUrl) {
+      var hdMp4Url = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug + '_hd');
+      var hdVideoOnlyUrl = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug + '_hd') + '&video=h264&video=h265';
+      var sdFallbackUrl = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug) + '&video=h264';
+      playDirectMp4(hdMp4Url, 'LIVE HD', function (r1) {
+        playDirectMp4(hdVideoOnlyUrl, 'LIVE HD', function (r2) {
+          playDirectMp4(sdFallbackUrl, 'LIVE SD', function (r3) {
+            showToast('Live HD (' + r1 + ') \u2014 using HA stream', 5000);
+            startLowResMjpegStream();
+          });
+        });
+      });
+      return;
+    }
+
+    // Standard Home Assistant HLS fallback when go2rtc is not configured
+    var features = st && st.attributes ? (st.attributes.supported_features || 0) : 0;
+    if ((features & 2) === 0) {
+      startLowResMjpegStream();
+      return;
+    }
+
+    client.getCameraStream(eid, function (err, hlsUrl) {
+      if (mySeq !== cameraLoadSeq) { return; }
+      if (err || !hlsUrl) {
+        startLowResMjpegStream();
+        return;
+      }
+      playHlsUrl(hlsUrl, 'HLS LIVE', false, function (reason) {
+        showToast('HLS (' + reason + ') \u2014 using Low-Res', 5000);
+        startLowResMjpegStream();
+      });
+    });
+  }
+
+  function closeCameraModal() {
+    var modal = document.getElementById('camera-modal');
+    var prevIdx = activeCameraIndex;
+    cameraLoadSeq++;
+    activeCameraIndex = -1;
+    stopActiveCameraMedia();
+    modal.className = 'camera-modal hidden';
+    TVNav.setScope(document);
+    var prefix = activeTab === 'home' ? 'homecam' : 'cam';
+    if (prevIdx >= 0 && cameraEntityIds[prevIdx]) {
+      if (!TVNav.focusById(prefix + '-' + cameraEntityIds[prevIdx])) {
+        TVNav.ensureFocus();
+      }
+    } else {
+      TVNav.ensureFocus();
+    }
+    if ((activeTab === 'cameras' || activeTab === 'home') && !reorderMode && cameraEntityIds.length > 0) {
+      startCameraGridLoop();
+    }
+  }
+
+  /* ==================== MEDIA ==================== */
+  function renderMediaTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
+    var allMedia = getMediaEntities();
+    var playingCount = 0;
+    for (var i = 0; i < allMedia.length; i++) {
+      if (allMedia[i].state === 'playing' || allMedia[i].state === 'on') { playingCount++; }
+    }
+    var favCount = countFavoritesIn(allMedia);
+    if (selectedMediaFilter === null) {
+      selectedMediaFilter = favCount > 0 ? '__fav__' : '__all__';
+    } else if (selectedMediaFilter === '__fav__' && favCount === 0) {
+      selectedMediaFilter = '__all__';
+    }
+
+    titleEl.textContent = 'Media';
+    subEl.textContent = playingCount + ' active \u00B7 ' + allMedia.length + ' media players';
+
+    filterEl.innerHTML =
+      '<button class="filter-pill fav-pill focusable' + (selectedMediaFilter === '__fav__' ? ' active' : '') + '" data-focus-id="mfilter-0" data-filter="__fav__">\u2605 Favorites (' + favCount + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedMediaFilter === '__active__' ? ' active' : '') + '" data-focus-id="mfilter-1" data-filter="__active__">Active (' + playingCount + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedMediaFilter === '__all__' ? ' active' : '') + '" data-focus-id="mfilter-2" data-filter="__all__">All (' + allMedia.length + ')</button>';
+    filterEl.className = 'filter-bar';
+    var pills = filterEl.querySelectorAll('.filter-pill');
+    for (var p = 0; p < pills.length; p++) {
+      pills[p].onclick = function () {
+        selectedMediaFilter = this.getAttribute('data-filter');
+        renderCurrentTab(true);
+      };
+    }
+
+    var shown = [];
+    for (var k = 0; k < allMedia.length; k++) {
+      var st = allMedia[k];
+      if (selectedMediaFilter === '__all__' ||
+          (selectedMediaFilter === '__fav__' && isFavorite(st.entity_id)) ||
+          (selectedMediaFilter === '__active__' && (st.state === 'playing' || st.state === 'on'))) {
+        shown.push(st);
+      }
+    }
+
+    if (shown.length === 0) {
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No media players in this view</div><div class="empty-state-desc">Tap the star icon on any player to add it to Favorites, or switch to All above.</div></div>';
+      return;
+    }
+
+    addReorderButtonsToHeader(actionsEl, 'media', shown.length);
+    var mediaIds = [];
+    var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cards with Air Mouse, click Move &rarr; Place Here, or use &#9664; &#9654; buttons.</span></div>' : '';
+    html += '<div class="card-grid">';
+    for (var j = 0; j < shown.length; j++) {
+      mediaIds.push(shown[j].entity_id);
+      html += buildMediaCardHtml(shown[j], 'media');
+    }
+    html += '</div>';
+    bodyEl.innerHTML = html;
+    bindTileAndClimateControls(bodyEl);
+    bindReorderInteractions(bodyEl, 'media', mediaIds);
+  }
+
+  /* ==================== DOORS & SECURITY ==================== */
+  function renderSecurityTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
+    var covers = getCoverEntities();
+    var locks = getLockEntities();
+    var alarms = getAlarmEntities();
+    var sensors = getDoorWindowSensors();
+
+    var controllable = covers.concat(locks).concat(alarms);
+    var openSensors = [];
+    for (var s = 0; s < sensors.length; s++) {
+      if (sensors[s].state === 'on') { openSensors.push(sensors[s]); }
+    }
+    var favCount = countFavoritesIn(controllable);
+
+    if (selectedSecurityFilter === null) {
+      selectedSecurityFilter = favCount > 0 ? '__fav__' : '__overview__';
+    } else if (selectedSecurityFilter === '__fav__' && favCount === 0) {
+      selectedSecurityFilter = '__overview__';
+    }
+
+    titleEl.textContent = 'Doors & Security';
+    subEl.textContent = covers.length + ' garage/cover(s) \u00B7 ' + openSensors.length + ' open door/window sensor(s)';
+
+    filterEl.innerHTML =
+      '<button class="filter-pill fav-pill focusable' + (selectedSecurityFilter === '__fav__' ? ' active' : '') + '" data-focus-id="sfilter-0" data-filter="__fav__">\u2605 Favorites (' + favCount + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedSecurityFilter === '__overview__' ? ' active' : '') + '" data-focus-id="sfilter-1" data-filter="__overview__">Garages &amp; Open (' + (controllable.length + openSensors.length) + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedSecurityFilter === '__sensors__' ? ' active' : '') + '" data-focus-id="sfilter-2" data-filter="__sensors__">All Sensors (' + sensors.length + ')</button>';
+    filterEl.className = 'filter-bar';
+    var pills = filterEl.querySelectorAll('.filter-pill');
+    for (var p = 0; p < pills.length; p++) {
+      pills[p].onclick = function () {
+        selectedSecurityFilter = this.getAttribute('data-filter');
+        renderCurrentTab(true);
+      };
+    }
+
+    var controllableIds = [];
+    for (var cid = 0; cid < controllable.length; cid++) { controllableIds.push(controllable[cid].entity_id); }
+    if (selectedSecurityFilter !== '__sensors__') {
+      addReorderButtonsToHeader(actionsEl, 'security', controllable.length);
+    }
+
+    var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cards with Air Mouse, click Move &rarr; Place Here, or use &#9664; &#9654; buttons.</span></div>' : '';
+    if (selectedSecurityFilter === '__fav__' || selectedSecurityFilter === '__overview__') {
+      var shownCovers = [];
+      var shownLocks = [];
+      var shownAlarms = [];
+      for (var c = 0; c < covers.length; c++) {
+        if (selectedSecurityFilter === '__overview__' || isFavorite(covers[c].entity_id)) { shownCovers.push(covers[c]); }
+      }
+      for (var l = 0; l < locks.length; l++) {
+        if (selectedSecurityFilter === '__overview__' || isFavorite(locks[l].entity_id)) { shownLocks.push(locks[l]); }
+      }
+      for (var a = 0; a < alarms.length; a++) {
+        if (selectedSecurityFilter === '__overview__' || isFavorite(alarms[a].entity_id)) { shownAlarms.push(alarms[a]); }
+      }
+
+      if (shownCovers.length > 0 || shownLocks.length > 0 || shownAlarms.length > 0) {
+        html += '<div class="home-section-head"><div class="home-section-title">Garages, Locks &amp; Alarm</div></div><div class="card-grid">';
+        for (var ci = 0; ci < shownCovers.length; ci++) { html += buildCoverCardHtml(shownCovers[ci], 'sec'); }
+        for (var li = 0; li < shownLocks.length; li++) { html += buildLockCardHtml(shownLocks[li], 'sec'); }
+        for (var ai = 0; ai < shownAlarms.length; ai++) { html += buildAlarmCardHtml(shownAlarms[ai], 'sec'); }
+        html += '</div>';
+      }
+
+      if (selectedSecurityFilter === '__overview__') {
+        html += '<div class="home-section-head"><div class="home-section-title">Open Doors &amp; Windows (' + openSensors.length + ')</div></div>';
+        if (openSensors.length === 0) {
+          html += '<div class="sensor-chip" style="width:100%;max-width:600px;"><div class="sensor-chip-left"><i class="mdi mdi-shield-check sensor-chip-icon"></i><span class="sensor-chip-name">All ' + sensors.length + ' doors and windows are closed</span></div><span class="sensor-chip-state">SECURE</span></div>';
+        } else {
+          html += '<div class="card-grid">';
+          for (var os = 0; os < openSensors.length; os++) {
+            var ost = openSensors[os];
+            var dc = ost.attributes ? ost.attributes.device_class : 'door';
+            var ico = dc === 'window' ? 'window-open-variant' : 'door-open';
+            html += '<div class="sensor-chip is-open"><div class="sensor-chip-left"><i class="mdi mdi-' + ico + ' sensor-chip-icon"></i><span class="sensor-chip-name">' + escapeHtml(getFriendlyName(ost)) + '</span></div><span class="sensor-chip-state">OPEN</span></div>';
+          }
+          html += '</div>';
+        }
+      }
+    } else if (selectedSecurityFilter === '__sensors__') {
+      html += '<div class="card-grid">';
+      for (var si = 0; si < sensors.length; si++) {
+        var sst = sensors[si];
+        var isO = sst.state === 'on';
+        var sdc = sst.attributes ? sst.attributes.device_class : 'door';
+        var sico = sdc === 'window' ? (isO ? 'window-open-variant' : 'window-closed-variant') : (isO ? 'door-open' : 'door-closed');
+        html += '<div class="sensor-chip' + (isO ? ' is-open' : '') + '"><div class="sensor-chip-left"><i class="mdi mdi-' + sico + ' sensor-chip-icon"></i><span class="sensor-chip-name">' + escapeHtml(getFriendlyName(sst)) + '</span></div><span class="sensor-chip-state">' + (isO ? 'OPEN' : 'CLOSED') + '</span></div>';
+      }
+      html += '</div>';
+    }
+
+    bodyEl.innerHTML = html || '<div class="empty-state"><div class="empty-state-title">Nothing in this view</div></div>';
+    bindTileAndClimateControls(bodyEl);
+    bindReorderInteractions(bodyEl, 'security', controllableIds);
+  }
+
+  /* ==================== ROUTINES (SCENES & SCRIPTS) ==================== */
+  function renderRoutinesTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
+    var allRoutines = getRoutineEntities();
+    var scenesCount = 0;
+    var scriptsCount = 0;
+    for (var i = 0; i < allRoutines.length; i++) {
+      if (getDomain(allRoutines[i].entity_id) === 'scene') { scenesCount++; }
+      else { scriptsCount++; }
+    }
+    var favCount = countFavoritesIn(allRoutines);
+    if (selectedRoutineFilter === null) {
+      selectedRoutineFilter = favCount > 0 ? '__fav__' : '__all__';
+    } else if (selectedRoutineFilter === '__fav__' && favCount === 0) {
+      selectedRoutineFilter = '__all__';
+    }
+
+    titleEl.textContent = 'Routines';
+    subEl.textContent = allRoutines.length + ' one-click scenes & scripts';
+
+    var pHtml =
+      '<button class="filter-pill fav-pill focusable' + (selectedRoutineFilter === '__fav__' ? ' active' : '') + '" data-focus-id="rfilter-0" data-filter="__fav__">\u2605 Favorites (' + favCount + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedRoutineFilter === '__all__' ? ' active' : '') + '" data-focus-id="rfilter-1" data-filter="__all__">All (' + allRoutines.length + ')</button>';
+    if (scenesCount > 0) {
+      pHtml += '<button class="filter-pill focusable' + (selectedRoutineFilter === 'scene' ? ' active' : '') + '" data-focus-id="rfilter-2" data-filter="scene">Scenes (' + scenesCount + ')</button>';
+    }
+    if (scriptsCount > 0) {
+      pHtml += '<button class="filter-pill focusable' + (selectedRoutineFilter === 'script' ? ' active' : '') + '" data-focus-id="rfilter-3" data-filter="script">Scripts (' + scriptsCount + ')</button>';
+    }
+    filterEl.innerHTML = pHtml;
+    filterEl.className = 'filter-bar';
+    var pills = filterEl.querySelectorAll('.filter-pill');
+    for (var p = 0; p < pills.length; p++) {
+      pills[p].onclick = function () {
+        selectedRoutineFilter = this.getAttribute('data-filter');
+        renderCurrentTab(true);
+      };
+    }
+
+    var shown = [];
+    for (var k = 0; k < allRoutines.length; k++) {
+      var st = allRoutines[k];
+      if (selectedRoutineFilter === '__all__' ||
+          (selectedRoutineFilter === '__fav__' && isFavorite(st.entity_id)) ||
+          selectedRoutineFilter === getDomain(st.entity_id)) {
+        shown.push(st);
+      }
+    }
+
+    if (shown.length === 0) {
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No routines in this view</div></div>';
+      return;
+    }
+
+    addReorderButtonsToHeader(actionsEl, 'routines', shown.length);
+    var routIds = [];
+    var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cards with Air Mouse, click Move &rarr; Place Here, or use &#9664; &#9654; buttons.</span></div>' : '';
+    html += '<div class="card-grid">';
+    for (var j = 0; j < shown.length; j++) {
+      routIds.push(shown[j].entity_id);
+      html += buildRoutineCardHtml(shown[j], 'rout');
+    }
+    html += '</div>';
+    bodyEl.innerHTML = html;
+    bindTileAndClimateControls(bodyEl);
+    bindReorderInteractions(bodyEl, 'routines', routIds);
+  }
+
+  /* ==================== VACUUM ==================== */
+  function renderVacuumTab(titleEl, subEl, actionsEl, bodyEl) {
+    var vacs = getVacuumEntities();
+    titleEl.textContent = 'Vacuum';
+    subEl.textContent = vacs.length + ' robot vacuum(s)';
+
+    if (vacs.length === 0) {
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No vacuums found</div></div>';
+      return;
+    }
+
+    var html = '<div class="card-grid">';
+    for (var i = 0; i < vacs.length; i++) {
+      html += buildVacuumCardHtml(vacs[i], 'vac');
+    }
+    html += '</div>';
+    bodyEl.innerHTML = html;
+    bindTileAndClimateControls(bodyEl);
+  }
+
+  /* ==================== NOTIFICATIONS ==================== */
+  function renderNotificationsTab(titleEl, subEl, actionsEl, bodyEl) {
+    titleEl.textContent = 'Notifications';
+    subEl.textContent = notificationsList.length === 0
+      ? 'All caught up'
+      : notificationsList.length + ' active Home Assistant notification(s)';
+
+    if (notificationsList.length > 0) {
+      actionsEl.innerHTML = '<button id="notif-dismiss-all" class="btn btn-danger focusable" data-focus-id="notif-dismiss-all">Dismiss All</button>';
+      document.getElementById('notif-dismiss-all').onclick = function () {
+        client.dismissAllNotifications();
+        showToast('Dismissed all notifications');
+      };
+    }
+
+    if (notificationsList.length === 0) {
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No active notifications</div><div class="empty-state-desc">Persistent notifications from Home Assistant will appear here in real time.</div></div>';
+      return;
+    }
+
+    var html = '<div class="notif-list">';
+    for (var i = 0; i < notificationsList.length; i++) {
+      var n = notificationsList[i];
+      var timeStr = '';
+      if (n.created_at) {
+        try { timeStr = new Date(n.created_at).toLocaleString(); } catch (e) { timeStr = n.created_at; }
+      }
+      html +=
+        '<div class="notif-card">' +
+          '<div class="notif-content">' +
+            '<div class="notif-title">' + escapeHtml(n.title || 'Home Assistant') + '</div>' +
+            '<div class="notif-message">' + escapeHtml(n.message || '') + '</div>' +
+            (timeStr ? '<div class="notif-time">' + escapeHtml(timeStr) + '</div>' : '') +
+          '</div>' +
+          '<button class="btn btn-dark focusable notif-dismiss-btn" data-focus-id="notif-dis-' + i + '" data-notif-id="' + escapeHtml(n.notification_id) + '">Dismiss</button>' +
+        '</div>';
+    }
+    html += '</div>';
+    bodyEl.innerHTML = html;
+
+    var btns = bodyEl.querySelectorAll('.notif-dismiss-btn');
+    for (var b = 0; b < btns.length; b++) {
+      btns[b].onclick = function () {
+        client.dismissNotification(this.getAttribute('data-notif-id'));
+        showToast('Notification dismissed');
+      };
+    }
+  }
+
+  /* ==================== SETTINGS & OAUTH2 CONNECT ==================== */
+  function completeOAuthSignIn(result) {
+    stopPairingSession();
+    var expSec = result.expiresIn || 1800;
+    var nextCfg = {
+      haUrl: (result.haUrl || config.haUrl || 'http://homeassistant.local:8123').replace(/\/+$/, ''),
+      haToken: result.accessToken || '',
+      refreshToken: result.refreshToken || '',
+      clientId: result.clientId || 'http://lg-ha-control.local/',
+      tokenExpiresAt: new Date().getTime() + (expSec * 1000),
+      authMethod: 'oauth',
+      go2rtcUrl: (result.go2rtcUrl !== undefined && result.go2rtcUrl !== '') ? result.go2rtcUrl.replace(/\/+$/, '') : config.go2rtcUrl,
+      defaultArea: config.defaultArea,
+      cameraRefreshMs: config.cameraRefreshMs
+    };
+    saveConfig(nextCfg);
+    showConnectWizard = false;
+    tvLoginState = { haUrl: nextCfg.haUrl, go2rtcUrl: nextCfg.go2rtcUrl, username: '', flowId: '', clientId: '', step: 'creds', busy: false, error: '' };
+    showToast('Signed into Home Assistant!');
+    startClient();
+    switchTab('home');
+  }
+
+  function renderQrInto(containerEl, text) {
+    if (!containerEl) { return; }
+    if (!text) {
+      containerEl.innerHTML = '<span style="color:#64748b;font-size:15px;">Starting...</span>';
+      return;
+    }
+    if (typeof global.qrcode === 'function') {
+      try {
+        var qr = global.qrcode(0, 'M');
+        qr.addData(text);
+        qr.make();
+        containerEl.innerHTML = qr.createImgTag(5, 2);
+        return;
+      } catch (e) {}
+    }
+    containerEl.innerHTML = '<span style="color:#0f172a;font-size:14px;word-break:break-all;">' + escapeHtml(text) + '</span>';
+  }
+
+  function startQrPairingForWizard() {
+    stopPairingSession();
+    if (!global.WebOSAuth || !global.WebOSAuth.isAvailable()) {
+      pairingUrl = '';
+      pairingStatusText = 'QR phone pairing requires the LG TV app (use Username/Password or Token in desktop preview).';
+      var stEl = document.getElementById('qr-status-text');
+      if (stEl) { stEl.textContent = pairingStatusText; }
+      return;
+    }
+
+    var draftHa = tvLoginState.haUrl || config.haUrl || '';
+    var draftG2 = tvLoginState.go2rtcUrl || config.go2rtcUrl || '';
+    pairingStatusText = 'Starting local pairing server on TV...';
+    var stEl0 = document.getElementById('qr-status-text');
+    if (stEl0) { stEl0.textContent = pairingStatusText; }
+
+    global.WebOSAuth.pairingStart(draftHa, draftG2, function (err, res) {
+      if (activeTab !== 'settings' || !showConnectWizard) {
+        stopPairingSession();
+        return;
+      }
+      if (err || !res || !res.url) {
+        pairingUrl = '';
+        pairingStatusText = 'QR server unavailable: ' + ((err && err.errorText) || 'use TV sign-in on the right');
+        var stErr = document.getElementById('qr-status-text');
+        if (stErr) { stErr.textContent = pairingStatusText; }
+        return;
+      }
+      pairingUrl = res.url;
+      pairingStatusText = 'Scan with your phone camera, then sign in to Home Assistant';
+      renderQrInto(document.getElementById('qr-code-box'), pairingUrl);
+      var urlEl = document.getElementById('qr-url-text');
+      if (urlEl) {
+        urlEl.textContent = 'http://' + res.lanIp + ':' + res.port;
+        urlEl.className = 'qr-url';
+      }
+      var stOk = document.getElementById('qr-status-text');
+      if (stOk) { stOk.textContent = pairingStatusText; }
+
+      pairingPollTimer = setInterval(function () {
+        if (activeTab !== 'settings' || !showConnectWizard) {
+          stopPairingSession();
+          return;
+        }
+        global.WebOSAuth.pairingPoll(function (pErr, pRes) {
+          if (pErr || !pRes) { return; }
+          if (pRes.status === 'authenticated' && pRes.result) {
+            completeOAuthSignIn(pRes.result);
+          } else if (pRes.status === 'error' && pRes.errorText) {
+            var sEl = document.getElementById('qr-status-text');
+            if (sEl) { sEl.textContent = 'Phone sign-in error: ' + pRes.errorText; }
+          }
+        });
+      }, 1500);
+    });
+  }
+
+  function updateDiscoverBarInPlace() {
+    var listEl = document.getElementById('discover-list');
+    if (!listEl) { return; }
+    var discHtml = '';
+    if (discoveredServers.length > 0) {
+      for (var ds = 0; ds < discoveredServers.length; ds++) {
+        var srv = discoveredServers[ds];
+        var tag = srv.host + ':8123' + (srv.go2rtcUrl ? ' \u00B7 go2rtc' : '');
+        discHtml += '<button class="server-pill focusable" data-focus-id="srv-pick-' + ds + '" data-srv-url="' + escapeHtml(srv.url) + '" data-srv-g2="' + escapeHtml(srv.go2rtcUrl || '') + '"><i class="mdi mdi-home-assistant"></i> ' + escapeHtml(tag) + '</button>';
+      }
+    } else {
+      discHtml = '<span id="discover-status-lbl" class="discover-label">' +
+        (discoverBusy ? 'Scanning local network for Home Assistant...' : 'No servers auto-detected \u2014 enter URL below or scan again') +
+        '</span>';
+    }
+    listEl.innerHTML = discHtml;
+    var srvPills = listEl.querySelectorAll('.server-pill');
+    for (var sp = 0; sp < srvPills.length; sp++) {
+      srvPills[sp].onclick = function () {
+        tvLoginState.haUrl = this.getAttribute('data-srv-url') || '';
+        var g2Found = this.getAttribute('data-srv-g2') || '';
+        if (g2Found) { tvLoginState.go2rtcUrl = g2Found; }
+        var urlInp = document.getElementById('tv-ha-url');
+        if (urlInp) { urlInp.value = tvLoginState.haUrl; }
+        var g2Inp = document.getElementById('cfg-go2rtc');
+        if (g2Inp && g2Found) { g2Inp.value = g2Found; }
+        showToast('Selected ' + tvLoginState.haUrl);
+        startQrPairingForWizard();
+      };
+    }
+  }
+
+  function runLanDiscovery(autoRestartQr) {
+    if (discoverBusy || !global.WebOSAuth || !global.WebOSAuth.isAvailable()) { return; }
+    discoverBusy = true;
+    var lbl = document.getElementById('discover-status-lbl');
+    if (lbl) { lbl.textContent = 'Scanning local network for Home Assistant...'; }
+
+    global.WebOSAuth.discover(function (err, res) {
+      discoverBusy = false;
+      if (!err && res && res.servers) {
+        discoveredServers = res.servers;
+        if (discoveredServers.length > 0 && !tvLoginState.haUrl) {
+          tvLoginState.haUrl = discoveredServers[0].url;
+          var urlInp = document.getElementById('tv-ha-url');
+          if (urlInp && !urlInp.value) { urlInp.value = tvLoginState.haUrl; }
+          if (!tvLoginState.go2rtcUrl && discoveredServers[0].go2rtcUrl) {
+            tvLoginState.go2rtcUrl = discoveredServers[0].go2rtcUrl;
+          }
+        }
+      }
+      if (activeTab === 'settings' && showConnectWizard) {
+        // Update only the discovery strip in place so we NEVER destroy focused inputs or dismiss the TV keyboard!
+        updateDiscoverBarInPlace();
+        if (autoRestartQr) { startQrPairingForWizard(); }
+      }
+    });
+  }
+
+  function renderSettingsTab(titleEl, subEl, actionsEl, bodyEl) {
+    titleEl.textContent = 'Settings';
+    subEl.textContent = 'Home Assistant sign-in & TV preferences';
+
+    var isSignedIn = !!(config.haToken || config.refreshToken);
+    if (!isSignedIn) {
+      showConnectWizard = true;
+    }
+    if (!tvLoginState.haUrl) {
+      tvLoginState.haUrl = config.haUrl || '';
+      tvLoginState.go2rtcUrl = config.go2rtcUrl || '';
+    }
+
+    var html = '<div class="settings-wrap">';
+
+    // 1. Connected Account Status Card
+    if (isSignedIn) {
+      var methodLabel = config.authMethod === 'oauth' && config.refreshToken
+        ? 'OAuth2 Sign-In (auto-refreshing session)'
+        : 'Long-Lived Access Token';
+      html +=
+        '<div class="account-card">' +
+          '<div class="account-card-left">' +
+            '<div class="account-status-icon"><i class="mdi mdi-check-circle-outline"></i></div>' +
+            '<div>' +
+              '<div class="account-title">' + escapeHtml(config.haUrl || 'Home Assistant') + '</div>' +
+              '<div class="account-meta">' + methodLabel + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="account-actions">' +
+            '<button id="toggle-wizard-btn" class="btn btn-primary focusable" data-focus-id="cfg-toggle-wiz">' + (showConnectWizard ? 'Hide Sign-In' : 'Pair / Switch Account') + '</button>' +
+            '<button id="sign-out-btn" class="btn btn-danger focusable" data-focus-id="cfg-signout">Sign Out</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    // 2. Easy OAuth2 Connect Wizard (LAN Auto-Discovery + QR Code + TV Username/Password/2FA)
+    if (showConnectWizard) {
+      var discHtml = '';
+      if (discoveredServers.length > 0) {
+        for (var ds = 0; ds < discoveredServers.length; ds++) {
+          var srv = discoveredServers[ds];
+          var tag = srv.host + ':8123' + (srv.go2rtcUrl ? ' \u00B7 go2rtc' : '');
+          discHtml += '<button class="server-pill focusable" data-focus-id="srv-pick-' + ds + '" data-srv-url="' + escapeHtml(srv.url) + '" data-srv-g2="' + escapeHtml(srv.go2rtcUrl || '') + '"><i class="mdi mdi-home-assistant"></i> ' + escapeHtml(tag) + '</button>';
+        }
+      } else {
+        discHtml = '<span id="discover-status-lbl" class="discover-label">' +
+          (discoverBusy ? 'Scanning local network for Home Assistant...' : 'Click Scan Network to auto-detect Home Assistant on your LAN') +
+          '</span>';
+      }
+
+      html +=
+        '<div class="discover-bar">' +
+          '<div id="discover-list" class="discover-list">' + discHtml + '</div>' +
+          '<button id="scan-lan-btn" class="btn btn-dark focusable" data-focus-id="cfg-scan"><i class="mdi mdi-radar"></i> Scan Network</button>' +
+        '</div>';
+
+      var loginFormHtml = '';
+      if (tvLoginState.error) {
+        loginFormHtml += '<div class="auth-err-box">' + escapeHtml(tvLoginState.error) + '</div>';
+      }
+      if (tvLoginState.step === 'mfa') {
+        loginFormHtml +=
+          '<div class="form-group">' +
+            '<label class="form-label" for="tv-mfa-code">Two-Factor Authentication Code</label>' +
+            '<input id="tv-mfa-code" class="form-input focusable" data-focus-id="tv-mfa-code" type="text" placeholder="6-digit code">' +
+            '<div class="form-help">Enter the 6-digit code from your authenticator app.</div>' +
+          '</div>' +
+          '<div class="form-actions">' +
+            '<button id="tv-mfa-submit" class="btn btn-primary focusable" data-focus-id="tv-mfa-submit">' + (tvLoginState.busy ? 'Verifying...' : 'Verify Code') + '</button>' +
+            '<button id="tv-login-back" class="btn btn-ghost focusable" data-focus-id="tv-login-back">Back</button>' +
+          '</div>';
+      } else {
+        loginFormHtml +=
+          '<div class="form-group">' +
+            '<label class="form-label" for="tv-ha-url">Home Assistant URL</label>' +
+            '<input id="tv-ha-url" class="form-input focusable" data-focus-id="tv-ha-url" type="text" value="' + escapeHtml(tvLoginState.haUrl) + '" placeholder="http://homeassistant.local:8123">' +
+          '</div>' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="tv-ha-user">Username</label>' +
+            '<input id="tv-ha-user" class="form-input focusable" data-focus-id="tv-ha-user" type="text" value="' + escapeHtml(tvLoginState.username) + '" placeholder="Home Assistant username">' +
+          '</div>' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="tv-ha-pass">Password</label>' +
+            '<input id="tv-ha-pass" class="form-input focusable" data-focus-id="tv-ha-pass" type="password" placeholder="Home Assistant password">' +
+          '</div>' +
+          '<div class="form-actions">' +
+            '<button id="tv-login-submit" class="btn btn-primary focusable" data-focus-id="tv-login-submit">' + (tvLoginState.busy ? 'Signing in...' : 'Sign In with Home Assistant') + '</button>' +
+          '</div>';
+      }
+
+      html +=
+        '<div class="connect-grid">' +
+          '<div class="connect-card">' +
+            '<div class="connect-card-title"><i class="mdi mdi-qrcode-scan" style="color:#38bdf8;margin-right:8px;"></i>Option 1: Scan with Your Phone</div>' +
+            '<div class="connect-card-sub">Easiest! Sign in using FaceID, Password Manager &amp; 2FA on your phone\u2014no typing on the TV remote.</div>' +
+            '<div class="qr-stage">' +
+              '<div id="qr-code-box" class="qr-box"><span style="color:#64748b;font-size:15px;">Starting...</span></div>' +
+              '<div id="qr-url-text" class="qr-url hidden"></div>' +
+              '<div id="qr-status-text" class="qr-status">' + escapeHtml(pairingStatusText || 'Starting local pairing server...') + '</div>' +
+              '<button id="qr-restart-btn" class="btn btn-ghost focusable" data-focus-id="qr-restart">Refresh QR Code</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="connect-card">' +
+            '<div class="connect-card-title"><i class="mdi mdi-account-key-outline" style="color:#38bdf8;margin-right:8px;"></i>Option 2: Sign In on TV</div>' +
+            '<div class="connect-card-sub">Enter your normal Home Assistant username &amp; password (supports 2FA). No token needed.</div>' +
+            loginFormHtml +
+          '</div>' +
+        '</div>';
+    }
+
+    // 3. Preferences Card (go2rtc, Refresh, Advanced Token)
+    html +=
+      '<div class="settings-panel">' +
+        '<div class="form-group">' +
+          '<label class="form-label" for="cfg-go2rtc">go2rtc URL (Optional \u2014 Smooth 30 FPS Video &amp; Audio)</label>' +
+          '<input id="cfg-go2rtc" class="form-input focusable" data-focus-id="cfg-go2rtc" type="text" value="' + escapeHtml(config.go2rtcUrl) + '" placeholder="http://homeassistant.local:1984">' +
+          '<div class="form-help">Leave blank to stream directly from Home Assistant with automatic fallback.</div>' +
+        '</div>' +
+        '<div class="form-group">' +
+          '<label class="form-label" for="cfg-refresh">Camera Snapshot Refresh (ms)</label>' +
+          '<input id="cfg-refresh" class="form-input focusable" data-focus-id="cfg-refresh" type="text" value="' + escapeHtml(config.cameraRefreshMs) + '">' +
+        '</div>' +
+        '<div class="form-actions" style="margin-bottom:18px;">' +
+          '<button id="cfg-save-btn" class="btn btn-primary focusable" data-focus-id="cfg-save">Save Preferences</button>' +
+          '<button id="cfg-adv-btn" class="btn btn-ghost focusable" data-focus-id="cfg-adv">' + (showAdvancedToken ? 'Hide Advanced Token' : 'Advanced: Access Token') + '</button>' +
+          '<button id="cfg-clear-btn" class="btn btn-ghost focusable" data-focus-id="cfg-clear">Reset Defaults</button>' +
+        '</div>';
+
+    if (showAdvancedToken) {
+      html +=
+        '<div style="border-top:1px solid rgba(255,255,255,0.09);padding-top:18px;margin-top:8px;">' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="cfg-url">Home Assistant URL</label>' +
+            '<input id="cfg-url" class="form-input focusable" data-focus-id="cfg-url" type="text" value="' + escapeHtml(config.haUrl) + '" placeholder="http://homeassistant.local:8123">' +
+          '</div>' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="cfg-token">Long-Lived Access Token (Manual Override)</label>' +
+            '<input id="cfg-token" class="form-input focusable" data-focus-id="cfg-token" type="password" value="' + escapeHtml(config.authMethod === 'token' ? config.haToken : '') + '" placeholder="Paste Long-Lived Access Token">' +
+          '</div>' +
+          '<div class="form-actions">' +
+            '<button id="cfg-token-save" class="btn btn-primary focusable" data-focus-id="cfg-token-save">Connect with Token</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    html += '</div></div>';
+    bodyEl.innerHTML = html;
+
+    // Bind Account buttons
+    var toggleWiz = document.getElementById('toggle-wizard-btn');
+    if (toggleWiz) {
+      toggleWiz.onclick = function () {
+        showConnectWizard = !showConnectWizard;
+        if (!showConnectWizard) { stopPairingSession(); }
+        renderCurrentTab(true);
+      };
+    }
+
+    var signOutBtn = document.getElementById('sign-out-btn');
+    if (signOutBtn) {
+      signOutBtn.onclick = function () {
+        stopPairingSession();
+        if (client) { client.disconnect(); }
+        saveConfig({
+          haUrl: config.haUrl,
+          haToken: '',
+          refreshToken: '',
+          clientId: 'http://lg-ha-control.local/',
+          tokenExpiresAt: 0,
+          authMethod: 'oauth',
+          go2rtcUrl: config.go2rtcUrl,
+          defaultArea: config.defaultArea,
+          cameraRefreshMs: config.cameraRefreshMs
+        });
+        showConnectWizard = true;
+        setConnStatus('unconfigured', 'Signed out');
+        showToast('Signed out');
+        renderCurrentTab(false);
+      };
+    }
+
+    // Bind Wizard controls
+    if (showConnectWizard) {
+      var scanBtn = document.getElementById('scan-lan-btn');
+      if (scanBtn) {
+        scanBtn.onclick = function () { runLanDiscovery(true); };
+      }
+
+      var srvPills = bodyEl.querySelectorAll('.server-pill');
+      for (var sp = 0; sp < srvPills.length; sp++) {
+        srvPills[sp].onclick = function () {
+          tvLoginState.haUrl = this.getAttribute('data-srv-url') || '';
+          var g2Found = this.getAttribute('data-srv-g2') || '';
+          if (g2Found) { tvLoginState.go2rtcUrl = g2Found; }
+          var urlInp = document.getElementById('tv-ha-url');
+          if (urlInp) { urlInp.value = tvLoginState.haUrl; }
+          var g2Inp = document.getElementById('cfg-go2rtc');
+          if (g2Inp && g2Found) { g2Inp.value = g2Found; }
+          showToast('Selected ' + tvLoginState.haUrl);
+          startQrPairingForWizard();
+        };
+      }
+
+      var qrRestart = document.getElementById('qr-restart-btn');
+      if (qrRestart) {
+        qrRestart.onclick = function () {
+          var urlInp = document.getElementById('tv-ha-url');
+          if (urlInp && urlInp.value.trim()) { tvLoginState.haUrl = urlInp.value.trim(); }
+          startQrPairingForWizard();
+        };
+      }
+
+      var loginBtn = document.getElementById('tv-login-submit');
+      if (loginBtn) {
+        loginBtn.onclick = function () {
+          if (tvLoginState.busy) { return; }
+          var uUrl = (document.getElementById('tv-ha-url').value || '').trim().replace(/\/+$/, '');
+          var uUser = (document.getElementById('tv-ha-user').value || '').trim();
+          var uPass = (document.getElementById('tv-ha-pass').value || '');
+          if (!uUrl || !isSafeUrl(uUrl)) {
+            tvLoginState.error = 'Enter a valid Home Assistant URL starting with http:// or https://';
+            renderCurrentTab(true);
+            return;
+          }
+          if (!uUser || !uPass) {
+            tvLoginState.error = 'Please enter both username and password.';
+            renderCurrentTab(true);
+            return;
+          }
+          if (!global.WebOSAuth || !global.WebOSAuth.isAvailable()) {
+            tvLoginState.error = 'Direct TV sign-in runs via the LG webOS service on your TV.';
+            renderCurrentTab(true);
+            return;
+          }
+          tvLoginState.haUrl = uUrl;
+          tvLoginState.username = uUser;
+          tvLoginState.error = '';
+          tvLoginState.busy = true;
+          renderCurrentTab(true);
+
+          global.WebOSAuth.authStart(uUrl, function (sErr, sRes) {
+            if (sErr || !sRes || !sRes.flowId) {
+              tvLoginState.busy = false;
+              tvLoginState.error = (sErr && sErr.errorText) || 'Could not reach Home Assistant';
+              renderCurrentTab(true);
+              return;
+            }
+            tvLoginState.flowId = sRes.flowId;
+            tvLoginState.clientId = sRes.clientId;
+            global.WebOSAuth.authSubmit(uUrl, sRes.flowId, sRes.clientId, { username: uUser, password: uPass }, function (aErr, aRes) {
+              tvLoginState.busy = false;
+              if (aErr || !aRes) {
+                tvLoginState.error = (aErr && aErr.errorText) || 'Sign-in failed';
+                renderCurrentTab(true);
+                return;
+              }
+              if (aRes.status === 'authenticated') {
+                completeOAuthSignIn({
+                  haUrl: aRes.haUrl || uUrl,
+                  go2rtcUrl: tvLoginState.go2rtcUrl,
+                  clientId: aRes.clientId,
+                  accessToken: aRes.accessToken,
+                  refreshToken: aRes.refreshToken,
+                  expiresIn: aRes.expiresIn
+                });
+              } else if (aRes.status === 'mfa_required') {
+                tvLoginState.flowId = aRes.flowId || sRes.flowId;
+                tvLoginState.step = 'mfa';
+                tvLoginState.error = aRes.errorText || '';
+                renderCurrentTab(true);
+              } else {
+                tvLoginState.error = aRes.errorText || 'Invalid username or password';
+                renderCurrentTab(true);
+              }
+            });
+          });
+        };
+      }
+
+      var mfaBtn = document.getElementById('tv-mfa-submit');
+      if (mfaBtn) {
+        mfaBtn.onclick = function () {
+          if (tvLoginState.busy) { return; }
+          var codeVal = (document.getElementById('tv-mfa-code').value || '').trim();
+          if (!codeVal) {
+            tvLoginState.error = 'Please enter your 2FA code.';
+            renderCurrentTab(true);
+            return;
+          }
+          tvLoginState.busy = true;
+          tvLoginState.error = '';
+          renderCurrentTab(true);
+          global.WebOSAuth.authSubmit(tvLoginState.haUrl, tvLoginState.flowId, tvLoginState.clientId, { code: codeVal }, function (aErr, aRes) {
+            tvLoginState.busy = false;
+            if (aErr || !aRes) {
+              tvLoginState.error = (aErr && aErr.errorText) || '2FA verification failed';
+              renderCurrentTab(true);
+              return;
+            }
+            if (aRes.status === 'authenticated') {
+              completeOAuthSignIn({
+                haUrl: aRes.haUrl || tvLoginState.haUrl,
+                go2rtcUrl: tvLoginState.go2rtcUrl,
+                clientId: aRes.clientId,
+                accessToken: aRes.accessToken,
+                refreshToken: aRes.refreshToken,
+                expiresIn: aRes.expiresIn
+              });
+            } else {
+              tvLoginState.error = aRes.errorText || 'Invalid 2FA code — try again';
+              renderCurrentTab(true);
+            }
+          });
+        };
+      }
+
+      var backBtn = document.getElementById('tv-login-back');
+      if (backBtn) {
+        backBtn.onclick = function () {
+          tvLoginState.step = 'creds';
+          tvLoginState.error = '';
+          renderCurrentTab(true);
+        };
+      }
+
+      // Kick off QR pairing & LAN discovery automatically
+      if (pairingUrl && pairingPollTimer) {
+        renderQrInto(document.getElementById('qr-code-box'), pairingUrl);
+        var uEl = document.getElementById('qr-url-text');
+        if (uEl) {
+          uEl.textContent = pairingUrl.split('/pair')[0];
+          uEl.className = 'qr-url';
+        }
+      } else {
+        startQrPairingForWizard();
+      }
+      if (discoveredServers.length === 0 && !discoverBusy) {
+        runLanDiscovery(false);
+      }
+    } else {
+      stopPairingSession();
+    }
+
+    document.getElementById('cfg-save-btn').onclick = function () {
+      var g2 = document.getElementById('cfg-go2rtc').value.trim().replace(/\/+$/, '');
+      var ref = parseInt(document.getElementById('cfg-refresh').value, 10) || 12000;
+      if (g2 && !isSafeUrl(g2)) {
+        showToast('go2rtc URL must start with http:// or https://');
+        return;
+      }
+      saveConfig({
+        haUrl: config.haUrl,
+        haToken: config.haToken,
+        refreshToken: config.refreshToken,
+        clientId: config.clientId,
+        tokenExpiresAt: config.tokenExpiresAt,
+        authMethod: config.authMethod,
+        go2rtcUrl: g2,
+        defaultArea: config.defaultArea,
+        cameraRefreshMs: Math.max(5000, ref)
+      });
+      showToast('Preferences saved');
+    };
+
+    document.getElementById('cfg-adv-btn').onclick = function () {
+      showAdvancedToken = !showAdvancedToken;
+      renderCurrentTab(true);
+    };
+
+    var tokSaveBtn = document.getElementById('cfg-token-save');
+    if (tokSaveBtn) {
+      tokSaveBtn.onclick = function () {
+        var url = document.getElementById('cfg-url').value.trim().replace(/\/+$/, '');
+        var token = document.getElementById('cfg-token').value.trim();
+        var g2 = document.getElementById('cfg-go2rtc').value.trim().replace(/\/+$/, '');
+        var ref = parseInt(document.getElementById('cfg-refresh').value, 10) || 12000;
+        if (!url || !isSafeUrl(url)) {
+          showToast('Home Assistant URL must start with http:// or https://');
+          return;
+        }
+        if (g2 && !isSafeUrl(g2)) {
+          showToast('go2rtc URL must start with http:// or https://');
+          return;
+        }
+        stopPairingSession();
+        showConnectWizard = false;
+        saveConfig({
+          haUrl: url,
+          haToken: token,
+          refreshToken: '',
+          clientId: 'http://lg-ha-control.local/',
+          tokenExpiresAt: 0,
+          authMethod: 'token',
+          go2rtcUrl: g2,
+          defaultArea: config.defaultArea,
+          cameraRefreshMs: Math.max(5000, ref)
+        });
+        showToast('Connected with access token');
+        startClient();
+        switchTab('home');
+      };
+    }
+
+    document.getElementById('cfg-clear-btn').onclick = function () {
+      stopPairingSession();
+      try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+      config = loadConfig();
+      showConnectWizard = !config.haToken && !config.refreshToken;
+      showToast('Reset to defaults');
+      renderCurrentTab(true);
+      startClient();
+    };
+  }
+
+  /* ==================== DETAIL MODAL (LIGHT / FAN) ==================== */
+  function openDetailModal(type, entityId) {
+    activeModalType = type;
+    activeModalEntityId = entityId;
+    var modal = document.getElementById('detail-modal');
+    modal.className = 'modal-backdrop';
+    TVNav.setScope(modal);
+    renderDetailModal();
+    TVNav.ensureFocus();
+  }
+
+  function closeDetailModal() {
+    var prevId = activeModalEntityId;
+    var prevType = activeModalType;
+    activeModalEntityId = null;
+    activeModalType = null;
+    var modal = document.getElementById('detail-modal');
+    modal.className = 'modal-backdrop hidden';
+    TVNav.setScope(document);
+    var prefix = activeTab === 'home' ? 'home' : (prevType === 'fan' ? 'fan' : 'light');
+    if (prevId) {
+      if (!TVNav.focusById(prefix + '-adj-' + prevId)) { TVNav.ensureFocus(); }
+    }
+  }
+
+  function renderDetailModal() {
+    if (!activeModalEntityId || !client || !client.states[activeModalEntityId]) { return; }
+    var prevFocusId = TVNav.getCurrentFocusId();
+    var st = client.states[activeModalEntityId];
+    var attrs = st.attributes || {};
+    var isOn = st.state === 'on';
+
+    document.getElementById('modal-title').textContent = getFriendlyName(st);
+    document.getElementById('modal-subtitle').textContent = client.getAreaName(st.entity_id) + ' \u00B7 ' + st.state.toUpperCase();
+
+    var body = document.getElementById('modal-body');
+
+    if (activeModalType === 'light') {
+      var curBri = isOn && attrs.brightness !== undefined && attrs.brightness !== null
+        ? Math.round((attrs.brightness / 255) * 100)
+        : 0;
+      var levels = [0, 15, 30, 50, 75, 100];
+      var lvlHtml = '<div class="modal-section"><div class="modal-section-label">Brightness (' + curBri + '%)</div><div class="level-row">';
+      for (var i = 0; i < levels.length; i++) {
+        var lv = levels[i];
+        var isClosest = (lv === 0 && !isOn) || (isOn && Math.abs(curBri - lv) <= 10);
+        lvlHtml += '<button class="level-btn focusable' + (isClosest ? ' active' : '') + '" data-focus-id="mlvl-' + lv + '" data-level="' + lv + '">' + (lv === 0 ? 'OFF' : lv + '%') + '</button>';
+      }
+      lvlHtml += '</div></div>';
+
+      var colorHtml = '';
+      var modes = attrs.supported_color_modes || [];
+      var supportsColor = modes.indexOf('hs') !== -1 || modes.indexOf('rgb') !== -1 || modes.indexOf('xy') !== -1;
+      if (supportsColor) {
+        var presets = [
+          { name: 'Warm', rgb: [255, 214, 140], hex: '#ffd68c' },
+          { name: 'White', rgb: [255, 255, 255], hex: '#ffffff' },
+          { name: 'Sky', rgb: [56, 189, 248], hex: '#38bdf8' },
+          { name: 'Indigo', rgb: [99, 102, 241], hex: '#6366f1' },
+          { name: 'Rose', rgb: [251, 113, 133], hex: '#fb7185' },
+          { name: 'Emerald', rgb: [52, 211, 153], hex: '#34d399' }
+        ];
+        colorHtml += '<div class="modal-section"><div class="modal-section-label">Color Presets</div><div class="swatch-row">';
+        for (var c = 0; c < presets.length; c++) {
+          colorHtml += '<button class="swatch-btn focusable" data-focus-id="mcol-' + c + '" data-rgb="' + presets[c].rgb.join(',') + '" style="background-color:' + presets[c].hex + ';" title="' + presets[c].name + '"></button>';
+        }
+        colorHtml += '</div></div>';
+      }
+
+      body.innerHTML = lvlHtml + colorHtml;
+
+      var lBtns = body.querySelectorAll('.level-btn');
+      for (var lb = 0; lb < lBtns.length; lb++) {
+        lBtns[lb].onclick = function () {
+          var pct = parseInt(this.getAttribute('data-level'), 10);
+          if (pct === 0) {
+            client.callService('light', 'turn_off', { entity_id: activeModalEntityId });
+          } else {
+            client.callService('light', 'turn_on', { entity_id: activeModalEntityId, brightness_pct: pct });
+          }
+        };
+      }
+
+      var cBtns = body.querySelectorAll('.swatch-btn');
+      for (var cb = 0; cb < cBtns.length; cb++) {
+        cBtns[cb].onclick = function () {
+          var parts = this.getAttribute('data-rgb').split(',');
+          client.callService('light', 'turn_on', {
+            entity_id: activeModalEntityId,
+            rgb_color: [parseInt(parts[0], 10), parseInt(parts[1], 10), parseInt(parts[2], 10)]
+          });
+        };
+      }
+    } else if (activeModalType === 'fan') {
+      var curPct = isOn && attrs.percentage !== undefined && attrs.percentage !== null ? attrs.percentage : 0;
+      var speeds = [0, 25, 50, 75, 100];
+      var sHtml = '<div class="modal-section"><div class="modal-section-label">Fan Speed (' + curPct + '%)</div><div class="level-row">';
+      for (var s = 0; s < speeds.length; s++) {
+        var sp = speeds[s];
+        var isAct = (sp === 0 && !isOn) || (isOn && Math.abs(curPct - sp) <= 12);
+        sHtml += '<button class="level-btn focusable' + (isAct ? ' active' : '') + '" data-focus-id="fspd-' + sp + '" data-speed="' + sp + '">' + (sp === 0 ? 'OFF' : sp + '%') + '</button>';
+      }
+      sHtml += '</div></div>';
+      body.innerHTML = sHtml;
+
+      var sBtns = body.querySelectorAll('.level-btn');
+      for (var sb = 0; sb < sBtns.length; sb++) {
+        sBtns[sb].onclick = function () {
+          var pct = parseInt(this.getAttribute('data-speed'), 10);
+          if (pct === 0) {
+            client.callService('fan', 'turn_off', { entity_id: activeModalEntityId });
+          } else {
+            client.callService('fan', 'set_percentage', { entity_id: activeModalEntityId, percentage: pct });
+          }
+        };
+      }
+    }
+
+    if (prevFocusId) { TVNav.focusById(prevFocusId); }
+  }
+
+  /* ==================== HA CLIENT BOOTSTRAP ==================== */
+  function startClient() {
+    if (client) { client.disconnect(); }
+    client = new HAClient({
+      haUrl: config.haUrl,
+      haToken: config.haToken,
+      refreshToken: config.refreshToken,
+      clientId: config.clientId,
+      tokenExpiresAt: config.tokenExpiresAt,
+      onTokenRefreshed: function (newAccessToken, newExpiresAt) {
+        config.haToken = newAccessToken;
+        config.tokenExpiresAt = newExpiresAt;
+        saveConfig(config);
+      },
+      onStatus: function (state, text) { setConnStatus(state, text); },
+      onReady: function () {
+        updateSidebarBadges();
+        renderCurrentTab(true);
+      },
+      onStateChanged: function (entityId, newState, oldState) {
+        handleEntityStateChange(entityId, newState, oldState);
+      },
+      onNotifications: function (list, isNew) {
+        notificationsList = list || [];
+        updateSidebarBadges();
+        if (isNew && notificationsList.length > 0) {
+          showToast('Notification: ' + (notificationsList[0].title || notificationsList[0].message), 5000);
+        }
+        if (activeTab === 'notifications' || activeTab === 'home') {
+          renderCurrentTab(true);
+        }
+      },
+      onError: function (msg) { showToast(msg, 4500); }
+    });
+    client.connect();
+  }
+
+  /* ==================== INIT & EVENTS ==================== */
+  function initApp() {
+    updateClock();
+    setInterval(updateClock, 15000);
+
+    applySidebarOrder();
+
+    var navItems = document.querySelectorAll('.nav-item');
+    for (var i = 0; i < navItems.length; i++) {
+      navItems[i].onclick = function () {
+        var tab = this.getAttribute('data-tab');
+        if (sidebarReorderMode) {
+          if (!sidebarPickedTab) {
+            sidebarPickedTab = tab;
+            showToast('Click another menu item to place it there');
+            renderSidebarReorderControls();
+          } else if (sidebarPickedTab === tab) {
+            sidebarPickedTab = null;
+            renderSidebarReorderControls();
+          } else {
+            moveSidebarTab(sidebarPickedTab, tab);
+          }
+          return;
+        }
+        switchTab(tab);
+      };
+    }
+
+    var sbDoneBtn = document.getElementById('sidebar-done-btn');
+    if (sbDoneBtn) {
+      sbDoneBtn.onclick = function () {
+        sidebarReorderMode = false;
+        sidebarPickedTab = null;
+        sidebarDragTab = null;
+        renderSidebarReorderControls();
+      };
+    }
+
+    var sbResetBtn = document.getElementById('sidebar-reset-btn');
+    if (sbResetBtn) {
+      sbResetBtn.onclick = function () {
+        delete customOrders.sidebar;
+        saveCustomOrders();
+        sidebarPickedTab = null;
+        applySidebarOrder();
+        renderSidebarReorderControls();
+        showToast('Sidebar order reset');
+      };
+    }
+
+    // iPhone-style Long-Press anywhere on a sidebar menu item or reorderable card!
+    function findAncestorWithAttr(el, attrName) {
+      while (el && el !== document) {
+        if (el.getAttribute && el.getAttribute(attrName)) { return el; }
+        el = el.parentNode;
+      }
+      return null;
+    }
+
+    function triggerLongPressOn(targetEl) {
+      if (!targetEl || activeCameraIndex !== -1 || activeModalEntityId) { return; }
+
+      // 1. Long-press on a Sidebar Nav item -> enter Sidebar Reorder Mode
+      var navItem = findAncestorWithAttr(targetEl, 'data-tab');
+      if (navItem && navItem.className.indexOf('nav-item') !== -1) {
+        var tab = navItem.getAttribute('data-tab');
+        reorderMode = false;
+        reorderPickedId = null;
+        sidebarReorderMode = true;
+        sidebarPickedTab = tab;
+        sidebarDragTab = tab;
+        renderSidebarReorderControls();
+        showToast('Reordering menu \u2014 drag, click destination, or tap Done');
+        return;
+      }
+
+      // 2. Long-press on any reorderable card (works on Home AND every category tab!)
+      if (activeTab !== 'home' && activeTab !== 'lights' && activeTab !== 'fans' &&
+          activeTab !== 'thermostats' && activeTab !== 'cameras' && activeTab !== 'media' &&
+          activeTab !== 'security' && activeTab !== 'routines') {
+        return;
+      }
+      var cardEl = findAncestorWithAttr(targetEl, 'data-order-id');
+      if (cardEl) {
+        var oid = cardEl.getAttribute('data-order-id');
+        sidebarReorderMode = false;
+        sidebarPickedTab = null;
+        renderSidebarReorderControls();
+        reorderMode = true;
+        reorderPickedId = oid;
+        dragSourceId = oid;
+        renderCurrentTab(true);
+        showToast('Reordering \u2014 drag, click Place Here, or press Back/Done');
+      }
+    }
+
+    function cancelLongPress() {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+    }
+
+    document.addEventListener('mousedown', function (e) {
+      if (e.button !== undefined && e.button !== 0) { return; }
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) { return; }
+      if (reorderMode || sidebarReorderMode) { return; }
+      cancelLongPress();
+      var startTarget = e.target;
+      var startX = e.clientX;
+      var startY = e.clientY;
+      longPressTimer = setTimeout(function () {
+        longPressTimer = null;
+        suppressNextClick = true;
+        setTimeout(function () { suppressNextClick = false; }, 500);
+        triggerLongPressOn(startTarget);
+      }, 480);
+
+      function onMoveCheck(me) {
+        // Generous 48px wobble allowance for Magic Remote air mouse hand movement
+        if (Math.abs(me.clientX - startX) > 48 || Math.abs(me.clientY - startY) > 48) {
+          cancelLongPress();
+          cleanup();
+        }
+      }
+      function cleanup() {
+        cancelLongPress();
+        document.removeEventListener('mousemove', onMoveCheck, false);
+        document.removeEventListener('mouseup', cleanup, false);
+      }
+      document.addEventListener('mousemove', onMoveCheck, false);
+      document.addEventListener('mouseup', cleanup, false);
+    }, false);
+
+    // Swallow the trailing click right after a long-press so it doesn't toggle a light or open a camera
+    document.addEventListener('click', function (e) {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    document.getElementById('modal-close-btn').onclick = closeDetailModal;
+    document.getElementById('detail-modal').onclick = function (e) {
+      if (e.target === this) { closeDetailModal(); }
+    };
+    document.getElementById('cam-close-btn').onclick = closeCameraModal;
+    document.getElementById('cam-refresh-btn').onclick = loadActiveCameraStream;
+    document.getElementById('cam-mute-btn').onclick = function () {
+      cameraMuted = !cameraMuted;
+      updateCameraMuteButton();
+      showToast(cameraMuted ? 'Camera audio muted' : 'Camera audio unmuted');
+    };
+    var camModeBtns = document.querySelectorAll('.cam-mode-pill');
+    for (var cm = 0; cm < camModeBtns.length; cm++) {
+      camModeBtns[cm].onclick = function () {
+        saveCameraMode(this.getAttribute('data-cam-mode'));
+        loadActiveCameraStream();
+      };
+    }
+    document.getElementById('cam-prev-btn').onclick = function () {
+      if (cameraEntityIds.length === 0) { return; }
+      activeCameraIndex = (activeCameraIndex - 1 + cameraEntityIds.length) % cameraEntityIds.length;
+      loadActiveCameraStream();
+    };
+    document.getElementById('cam-next-btn').onclick = function () {
+      if (cameraEntityIds.length === 0) { return; }
+      activeCameraIndex = (activeCameraIndex + 1) % cameraEntityIds.length;
+      loadActiveCameraStream();
+    };
+
+    // Debounced scroll listener: immediately refresh newly visible camera cards when scrolling
+    var scrollEl = document.getElementById('content-scroll');
+    if (scrollEl) {
+      scrollEl.addEventListener('scroll', function () {
+        if ((activeTab !== 'cameras' && activeTab !== 'home') || activeCameraIndex !== -1 || reorderMode) {
+          return;
+        }
+        if (cameraScrollDebounce) { clearTimeout(cameraScrollDebounce); }
+        cameraScrollDebounce = setTimeout(function () {
+          startCameraGridLoop();
+        }, 200);
+      }, false);
+    }
+
+    // Operational lifecycle: pause media/polling on TV sleep or app switch; reconnect cleanly on wake
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        stopCameraPolling();
+        stopPairingSession();
+        if (activeCameraIndex !== -1) {
+          closeCameraModal();
+        }
+      } else {
+        if (client) { client.checkHealth(); }
+        if ((activeTab === 'cameras' || activeTab === 'home') && !reorderMode && cameraEntityIds.length > 0) {
+          startCameraGridLoop();
+        }
+      }
+    }, false);
+
+    document.addEventListener('webOSRelaunch', function () {
+      if (client) { client.checkHealth(); }
+    }, false);
+
+    TVNav.init({
+      onLongOk: function (focusedEl) {
+        if (!reorderMode && !sidebarReorderMode) {
+          triggerLongPressOn(focusedEl);
+        }
+      },
+      onBack: function () {
+        if (activeCameraIndex !== -1) { closeCameraModal(); return; }
+        if (activeModalEntityId) { closeDetailModal(); return; }
+        if (reorderMode) {
+          reorderMode = false;
+          reorderPickedId = null;
+          renderCurrentTab(true);
+          return;
+        }
+        if (sidebarReorderMode) {
+          sidebarReorderMode = false;
+          sidebarPickedTab = null;
+          sidebarDragTab = null;
+          renderSidebarReorderControls();
+          return;
+        }
+        var cur = TVNav.getCurrent();
+        var sidebar = document.getElementById('sidebar');
+        if (cur && sidebar && !sidebar.contains(cur)) {
+          TVNav.focusById('nav-' + activeTab);
+          return;
+        }
+        if (global.webOS && typeof global.webOS.platformBack === 'function') {
+          global.webOS.platformBack();
+        }
+      },
+      onColorKey: function (code) {
+        if (code === 403) { switchTab('lights'); }
+        else if (code === 404) { switchTab('thermostats'); }
+        else if (code === 405) { switchTab('cameras'); }
+        else if (code === 406) { switchTab('notifications'); }
+      }
+    });
+
+    if (!config.haToken && !config.refreshToken) {
+      activeTab = 'settings';
+      showConnectWizard = true;
+    }
+    updateNavActiveClass();
+    renderCurrentTab(false);
+    TVNav.focusById('nav-' + activeTab);
+
+    startClient();
+  }
+
+  document.addEventListener('DOMContentLoaded', initApp, false);
+})(window);
