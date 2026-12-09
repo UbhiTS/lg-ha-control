@@ -285,6 +285,21 @@
     if (ambientActive) {
       renderAmbientMode();
     }
+    var hClock = document.getElementById('home-amb-clock');
+    if (hClock) {
+      var hh = now.getHours();
+      var mm = now.getMinutes();
+      var ap = hh >= 12 ? 'PM' : 'AM';
+      hh = hh % 12;
+      if (hh === 0) { hh = 12; }
+      hClock.textContent = hh + ':' + (mm < 10 ? '0' + mm : '' + mm) + ' ' + ap;
+    }
+    var hDate = document.getElementById('home-amb-date');
+    if (hDate) {
+      var fullD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      var fullM = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      hDate.textContent = fullD[now.getDay()] + ', ' + fullM[now.getMonth()] + ' ' + now.getDate();
+    }
   }
 
   function updateWeatherWidget() {
@@ -1133,6 +1148,12 @@
     var filterEl = document.getElementById('filter-bar');
     var bodyEl = document.getElementById('content-body');
 
+    var mainEl = document.getElementById('main');
+    if (mainEl) {
+      var isHomeAmb = (activeTab === 'home') && (demoMode || config.haToken || config.refreshToken);
+      mainEl.className = isHomeAmb ? 'main is-home-ambient' : 'main';
+    }
+
     actionsEl.innerHTML = '';
     filterEl.innerHTML = '';
     filterEl.className = 'filter-bar hidden';
@@ -1923,93 +1944,24 @@
     bindFavButtons(container);
   }
 
-  /* ==================== HOME OVERVIEW TAB (ACTIVE RIGHT NOW MINIMAL BOARD) ==================== */
+  /* ==================== HOME SCREEN (AMBIENT DASHBOARD) ==================== */
   function renderHomeTab(titleEl, subEl, actionsEl, bodyEl) {
     ensureEnergyDayStats(false);
     cameraEntityIds = [];
 
-    var allLights = getLightEntities();
-    var allFans = getFanEntities();
-    var allClimates = getClimateEntities();
-    var allMedia = getMediaEntities();
-    var allCovers = getCoverEntities();
-    var allLocks = getLockEntities();
-    var allSensors = getDoorWindowSensors();
-    var allRoutines = getRoutineEntities();
-    var allVacs = getVacuumEntities();
-
-    // Collect ONLY currently active entities across the home
-    var activeLights = [];
-    var lightsOnIds = [];
-    for (var i = 0; i < allLights.length; i++) {
-      if (allLights[i].state === 'on') {
-        activeLights.push(allLights[i]);
-        var lId = allLights[i].entity_id;
-        if (getDomain(lId) === 'light' || isLightNamedSwitch(lId, allLights[i])) {
-          lightsOnIds.push(lId);
-        }
-      }
-    }
-
-    var activeFans = [];
-    for (var f = 0; f < allFans.length; f++) {
-      if (allFans[f].state === 'on') { activeFans.push(allFans[f]); }
-    }
-
-    var activeClimates = [];
-    for (var c = 0; c < allClimates.length; c++) {
-      var ti = getClimateTargetInfo(allClimates[c]);
-      var act = getEffectiveHvacAction(allClimates[c], ti);
-      if (act === 'heating' || act === 'cooling') {
-        activeClimates.push({ st: allClimates[c], action: act, info: ti });
-      }
-    }
-
-    var activeMedia = [];
-    for (var m = 0; m < allMedia.length; m++) {
-      if (allMedia[m].state === 'playing') { activeMedia.push(allMedia[m]); }
-    }
-
-    var openCovers = [];
-    for (var cv = 0; cv < allCovers.length; cv++) {
-      if (allCovers[cv].state === 'open' || allCovers[cv].state === 'opening') { openCovers.push(allCovers[cv]); }
-    }
-
-    var unlockedLocks = [];
-    for (var lk = 0; lk < allLocks.length; lk++) {
-      if (allLocks[lk].state === 'unlocked') { unlockedLocks.push(allLocks[lk]); }
-    }
-
-    var openSensors = [];
-    for (var ds = 0; ds < allSensors.length; ds++) {
-      if (allSensors[ds].state === 'on') { openSensors.push(allSensors[ds]); }
-    }
-
-    var activeVacs = [];
-    for (var vc = 0; vc < allVacs.length; vc++) {
-      if (allVacs[vc].state === 'cleaning' || allVacs[vc].state === 'returning') { activeVacs.push(allVacs[vc]); }
-    }
-
-    var totalActive = openCovers.length + unlockedLocks.length + openSensors.length +
-      activeLights.length + activeFans.length + activeClimates.length + activeMedia.length + activeVacs.length;
-
-    // Greeting & concise live status summary
-    var hr = new Date().getHours();
+    var now = new Date();
+    var hr = now.getHours();
+    var mm = now.getMinutes();
+    var ampm = hr >= 12 ? 'PM' : 'AM';
+    var h12 = hr % 12;
+    if (h12 === 0) { h12 = 12; }
+    var timeStr = h12 + ':' + (mm < 10 ? '0' + mm : '' + mm) + ' ' + ampm;
+    var fullDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    var fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    var dateStr = fullDays[now.getDay()] + ', ' + fullMonths[now.getMonth()] + ' ' + now.getDate();
     var greet = hr < 12 ? 'Good Morning' : (hr < 18 ? 'Good Afternoon' : 'Good Evening');
-    titleEl.textContent = greet;
 
-    var summaryParts = [];
-    if (activeLights.length > 0) { summaryParts.push(activeLights.length + ' light' + (activeLights.length === 1 ? '' : 's') + ' on'); }
-    if (activeFans.length > 0) { summaryParts.push(activeFans.length + ' fan' + (activeFans.length === 1 ? '' : 's') + ' on'); }
-    if (activeClimates.length > 0) { summaryParts.push(activeClimates.length + ' climate zone' + (activeClimates.length === 1 ? '' : 's') + ' running'); }
-    if (activeMedia.length > 0) { summaryParts.push(activeMedia.length + ' playing'); }
-    var openTotal = openCovers.length + unlockedLocks.length + openSensors.length;
-    if (openTotal > 0) { summaryParts.push(openTotal + ' open/unlocked'); }
-    subEl.textContent = summaryParts.length > 0
-      ? summaryParts.join(' \u00B7 ')
-      : 'All quiet \u00B7 Everything is off and secured';
-
-    // Header right: Who's Home pills + Ambient button + All Lights Off (when ON)
+    // Who's Home presence pills (person.*)
     var peopleHtml = '';
     if (client && client.states) {
       for (var pid in client.states) {
@@ -2017,353 +1969,150 @@
         var pst = client.states[pid];
         if (!pst || pst.state === 'unavailable' || pst.state === 'unknown') { continue; }
         var isH = pst.state === 'home';
-        var pStateLbl = isH ? 'Home' : (pst.state === 'not_home' ? 'Away' : pst.state);
-        peopleHtml += '<span class="home-presence-pill' + (isH ? ' is-home' : '') + '"><span class="home-presence-dot"></span>' + escapeHtml(getFriendlyName(pst)) + ' \u00B7 ' + escapeHtml(pStateLbl) + '</span>';
+        var pLbl = isH ? 'Home' : (pst.state === 'not_home' ? 'Away' : pst.state);
+        peopleHtml += '<div class="ambient-person-pill' + (isH ? ' is-home' : '') + '"><span class="ambient-person-dot"></span>' + escapeHtml(getFriendlyName(pst)) + ' \u00B7 ' + escapeHtml(pLbl) + '</div>';
       }
     }
 
-    var homeActHtml = (peopleHtml ? '<div class="home-presence-row">' + peopleHtml + '</div>' : '') +
-      '<button id="home-ambient-btn" class="btn btn-dark focusable" data-focus-id="home-ambient" style="margin-right:10px;"><i class="mdi mdi-television-ambient-light"></i> Ambient</button>';
-    if (lightsOnIds.length > 0) {
-      homeActHtml += '<button id="home-lights-off" class="btn btn-danger focusable" data-focus-id="home-all-off">All Lights Off (' + lightsOnIds.length + ')</button>';
+    // Lights ON count (for dock + optional All Lights Off pill)
+    var allLights = getLightEntities();
+    var lightsOn = 0;
+    var lightsOnIds = [];
+    for (var i = 0; i < allLights.length; i++) {
+      if (allLights[i].state === 'on') {
+        lightsOn++;
+        var lId = allLights[i].entity_id;
+        if (getDomain(lId) === 'light' || isLightNamedSwitch(lId, allLights[i])) {
+          lightsOnIds.push(lId);
+        }
+      }
     }
-    actionsEl.innerHTML = homeActHtml;
-    var homeAmbBtn = document.getElementById('home-ambient-btn');
-    if (homeAmbBtn) { homeAmbBtn.onclick = function () { openAmbientMode(); }; }
-    var homeOffBtn = document.getElementById('home-lights-off');
-    if (homeOffBtn) {
-      homeOffBtn.onclick = function () {
+
+    // Weather + Indoor Temp center pill (clicks to Weather & Forecast)
+    var w = getPrimaryWeatherEntity();
+    var indoorAvg = getIndoorAvgTemp();
+    var weatherParts = [];
+    if (w) {
+      var wa = w.attributes || {};
+      var wMdi = getWeatherMdiIcon(w.state);
+      var wTemp = wa.temperature !== undefined ? (Math.round(wa.temperature) + (wa.temperature_unit || '\u00B0')) : '';
+      weatherParts.push('<i class="mdi mdi-' + wMdi + '"></i><span>' + escapeHtml(wTemp + ' ' + formatWeatherCondLabel(w.state)) + '</span>');
+    }
+    if (indoorAvg !== null) {
+      weatherParts.push('<i class="mdi mdi-home-thermometer" style="color:#4ade80;"></i><span>Indoor ' + indoorAvg + '\u00B0</span>');
+    }
+    var weatherBtnHtml = weatherParts.length > 0
+      ? '<button class="home-amb-weather-btn focusable" data-focus-id="home-amb-weather" data-jump="' + (w ? 'weather' : 'thermostats') + '">' + weatherParts.join('<span class="ambient-weather-sep">|</span>') + '</button>'
+      : '';
+
+    // Bottom Interactive Dock (same clean Ambient cards, clickable to open full screens!)
+    var dockHtml = '';
+    var eSnap = getEnergySnapshot();
+    if (eSnap.hasEnergy) {
+      if (eSnap.solarKw !== null) {
+        dockHtml +=
+          '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-solar" data-jump="energy">' +
+            '<div class="ambient-dock-icon solar"><i class="mdi mdi-solar-power-variant"></i></div>' +
+            '<div><div class="ambient-dock-label">Solar</div><div class="ambient-dock-val">' + escapeHtml(formatPower(eSnap.solarKw)) + '</div>' +
+            (eSnap.solarKwh !== null ? '<div class="ambient-dock-sub">Today ' + escapeHtml(formatKwh(eSnap.solarKwh)) + '</div>' : '') + '</div>' +
+          '</button>';
+      }
+      if (eSnap.batSoc !== null) {
+        dockHtml +=
+          '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-bat" data-jump="energy">' +
+            '<div class="ambient-dock-icon battery"><i class="mdi mdi-battery-charging-80"></i></div>' +
+            '<div><div class="ambient-dock-label">Battery</div><div class="ambient-dock-val">' + Math.round(eSnap.batSoc) + '%</div>' +
+            '<div class="ambient-dock-sub">' + escapeHtml(eSnap.batKw !== null && eSnap.batKw < -0.02 ? 'Charging' : (eSnap.batKw !== null && eSnap.batKw > 0.02 ? 'Discharging' : 'Standby')) + '</div></div>' +
+          '</button>';
+      }
+      if (eSnap.houseKw !== null) {
+        dockHtml +=
+          '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-house" data-jump="energy">' +
+            '<div class="ambient-dock-icon house"><i class="mdi mdi-home-lightning-bolt"></i></div>' +
+            '<div><div class="ambient-dock-label">House Load</div><div class="ambient-dock-val">' + escapeHtml(formatPower(eSnap.houseKw)) + '</div>' +
+            (eSnap.houseKwh !== null ? '<div class="ambient-dock-sub">Today ' + escapeHtml(formatKwh(eSnap.houseKwh)) + '</div>' : '') + '</div>' +
+          '</button>';
+      }
+    } else {
+      var allClim = getClimateEntities();
+      if (allClim.length > 0) {
+        var cTmp = allClim[0].attributes && allClim[0].attributes.current_temperature !== undefined ? (Math.round(allClim[0].attributes.current_temperature) + '\u00B0') : '--';
+        dockHtml +=
+          '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-clim" data-jump="thermostats">' +
+            '<div class="ambient-dock-icon"><i class="mdi mdi-thermometer"></i></div>' +
+            '<div><div class="ambient-dock-label">Climate</div><div class="ambient-dock-val">' + escapeHtml(cTmp) + '</div><div class="ambient-dock-sub">' + allClim.length + ' zones</div></div>' +
+          '</button>';
+      }
+    }
+
+    dockHtml +=
+      '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-lights" data-jump="lights">' +
+        '<div class="ambient-dock-icon solar"><i class="mdi mdi-lightbulb-on"></i></div>' +
+        '<div><div class="ambient-dock-label">Lights</div><div class="ambient-dock-val">' + lightsOn + ' On</div><div class="ambient-dock-sub">' + allLights.length + ' total</div></div>' +
+      '</button>';
+
+    var allCovers = getCoverEntities();
+    var openDoors = 0;
+    for (var ci = 0; ci < allCovers.length; ci++) {
+      if (allCovers[ci].state === 'open' || allCovers[ci].state === 'opening') { openDoors++; }
+    }
+    if (openDoors > 0) {
+      dockHtml +=
+        '<button class="home-amb-dock-btn alert focusable" data-focus-id="home-dock-sec" data-jump="security">' +
+          '<div class="ambient-dock-icon alert"><i class="mdi mdi-garage-alert"></i></div>' +
+          '<div><div class="ambient-dock-label">Alert</div><div class="ambient-dock-val">' + openDoors + ' Open</div><div class="ambient-dock-sub">Garage / Cover</div></div>' +
+        '</button>';
+    } else if (notificationsList.length > 0 && !demoMode) {
+      dockHtml +=
+        '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-notif" data-jump="notifications">' +
+          '<div class="ambient-dock-icon alert"><i class="mdi mdi-bell-ring"></i></div>' +
+          '<div><div class="ambient-dock-label">Alerts</div><div class="ambient-dock-val">' + notificationsList.length + ' New</div><div class="ambient-dock-sub">Tap to view</div></div>' +
+        '</button>';
+    } else {
+      var nextEv = getNextCalendarSummary();
+      if (nextEv) {
+        dockHtml +=
+          '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-cal" data-jump="rooms">' +
+            '<div class="ambient-dock-icon"><i class="mdi mdi-calendar-clock"></i></div>' +
+            '<div><div class="ambient-dock-label">Up Next</div><div class="ambient-dock-val" style="font-size:19px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(nextEv.title) + '</div><div class="ambient-dock-sub">' + escapeHtml(nextEv.calendar) + '</div></div>' +
+          '</button>';
+      }
+    }
+
+    var topRightHtml = peopleHtml;
+    if (lightsOnIds.length > 0) {
+      topRightHtml += '<button id="home-lights-off" class="home-amb-action-pill danger focusable" data-focus-id="home-all-off"><i class="mdi mdi-lightbulb-off-outline"></i>All Off (' + lightsOnIds.length + ')</button>';
+    }
+    topRightHtml += '<button id="home-fullscreen-amb" class="home-amb-action-pill focusable" data-focus-id="home-fullscreen"><i class="mdi mdi-fullscreen"></i>Fullscreen</button>';
+    if (demoMode) {
+      topRightHtml += '<button id="home-amb-exit-demo" class="home-amb-action-pill focusable" data-focus-id="home-amb-exit-demo">Exit Demo</button>';
+    }
+
+    bodyEl.innerHTML =
+      '<div class="home-amb-top">' +
+        '<div class="home-amb-greet">' + escapeHtml(greet) + '</div>' +
+        '<div class="home-amb-top-right">' + topRightHtml + '</div>' +
+      '</div>' +
+      '<div class="home-amb-center">' +
+        '<div id="home-amb-clock" class="home-amb-clock">' + escapeHtml(timeStr) + '</div>' +
+        '<div id="home-amb-date" class="home-amb-date">' + escapeHtml(dateStr) + '</div>' +
+        weatherBtnHtml +
+      '</div>' +
+      '<div class="home-amb-dock">' + dockHtml + '</div>';
+
+    bodyEl.className = 'content-body';
+
+    var offBtn = document.getElementById('home-lights-off');
+    if (offBtn) {
+      offBtn.onclick = function () {
         client.callService('homeassistant', 'turn_off', { entity_id: lightsOnIds });
         showToast('Turning off ' + lightsOnIds.length + ' light(s)');
       };
     }
-
-    var html = '';
-
-    // 1. HOME PULSE ROW (3 clean architectural glass cards: Weather, Energy/Climate, Security)
-    html += '<div class="home-pulse-row">';
-
-    // Pulse Card 1: Weather & Indoor Climate
-    var w = getPrimaryWeatherEntity();
-    var indoorAvg = getIndoorAvgTemp();
-    var wTemp = w && w.attributes && w.attributes.temperature !== undefined
-      ? (Math.round(w.attributes.temperature) + (w.attributes.temperature_unit || '\u00B0'))
-      : (indoorAvg !== null ? (indoorAvg + '\u00B0') : '--');
-    var wCond = w ? formatWeatherCondLabel(w.state) : 'Home Climate';
-    var wIcon = w ? getWeatherMdiIcon(w.state) : 'thermometer';
-    var wHum = w && w.attributes && w.attributes.humidity !== undefined ? (Math.round(w.attributes.humidity) + '% humidity') : '';
-    html +=
-      '<button class="home-pulse-card is-weather focusable" data-focus-id="home-pulse-weather" data-jump="' + (w ? 'weather' : 'thermostats') + '">' +
-        '<div>' +
-          '<div class="home-pulse-head">' +
-            '<div class="home-pulse-kicker"><i class="mdi mdi-' + wIcon + '"></i>Weather &amp; Climate</div>' +
-            '<span class="tile-state-pill">' + (w ? 'FORECAST' : 'CLIMATE') + '</span>' +
-          '</div>' +
-          '<div class="home-pulse-main">' + escapeHtml(wTemp) + '<span class="home-pulse-main-sub">' + escapeHtml(wCond) + '</span></div>' +
-        '</div>' +
-        '<div class="home-pulse-foot">' +
-          '<span>' + (indoorAvg !== null ? ('Indoor avg <strong>' + indoorAvg + '\u00B0</strong>') : (allClimates.length + ' climate zones')) + '</span>' +
-          '<span>' + escapeHtml(wHum || (activeClimates.length > 0 ? (activeClimates.length + ' running') : 'All idle')) + '</span>' +
-        '</div>' +
-      '</button>';
-
-    // Pulse Card 2: Energy Pulse (or Climate Zones if no Energy sensors)
-    var eSnap = getEnergySnapshot();
-    if (eSnap.hasEnergy) {
-      html +=
-        '<button class="home-pulse-card is-energy focusable" data-focus-id="home-pulse-energy" data-jump="energy">' +
-          '<div>' +
-            '<div class="home-pulse-head">' +
-              '<div class="home-pulse-kicker"><i class="mdi mdi-solar-power-variant"></i>Energy Pulse</div>' +
-              (eSnap.selfPoweredPct !== null ? '<span class="tile-state-pill">' + eSnap.selfPoweredPct + '% SELF</span>' : '<span class="tile-state-pill">LIVE</span>') +
-            '</div>' +
-            '<div class="home-pulse-metrics">' +
-              '<div class="home-pulse-stat"><div class="home-pulse-stat-val solar">' + escapeHtml(formatPower(eSnap.solarKw)) + '</div><div class="home-pulse-stat-lbl">Solar</div></div>' +
-              (eSnap.batSoc !== null ? '<div class="home-pulse-stat"><div class="home-pulse-stat-val bat">' + Math.round(eSnap.batSoc) + '%</div><div class="home-pulse-stat-lbl">Battery</div></div>' : '') +
-              '<div class="home-pulse-stat"><div class="home-pulse-stat-val">' + escapeHtml(formatPower(eSnap.houseKw)) + '</div><div class="home-pulse-stat-lbl">House</div></div>' +
-            '</div>' +
-          '</div>' +
-          '<div class="home-pulse-foot">' +
-            '<span>Solar today <strong>' + escapeHtml(formatKwh(eSnap.solarKwh)) + '</strong></span>' +
-            '<span>Load <strong>' + escapeHtml(formatKwh(eSnap.houseKwh)) + '</strong></span>' +
-          '</div>' +
-        '</button>';
-    } else {
-      html +=
-        '<button class="home-pulse-card is-energy focusable" data-focus-id="home-pulse-energy" data-jump="rooms">' +
-          '<div>' +
-            '<div class="home-pulse-head">' +
-              '<div class="home-pulse-kicker"><i class="mdi mdi-floor-plan"></i>Rooms &amp; Devices</div>' +
-              '<span class="tile-state-pill">ROOMS</span>' +
-            '</div>' +
-            '<div class="home-pulse-main">' + activeLights.length + ' On<span class="home-pulse-main-sub">of ' + allLights.length + ' lights</span></div>' +
-          '</div>' +
-          '<div class="home-pulse-foot"><span>Explore room by room</span><strong>Rooms &rsaquo;</strong></div>' +
-        '</button>';
-    }
-
-    // Pulse Card 3: Security & Alerts
-    var hasSecAlert = openCovers.length > 0 || unlockedLocks.length > 0 || openSensors.length > 0;
-    var secMain = 'All Secured';
-    var secSub = '';
-    if (openCovers.length > 0) {
-      secMain = openCovers.length + ' Garage Open';
-      secSub = getFriendlyName(openCovers[0]);
-    } else if (unlockedLocks.length > 0) {
-      secMain = unlockedLocks.length + ' Unlocked';
-      secSub = getFriendlyName(unlockedLocks[0]);
-    } else if (openSensors.length > 0) {
-      secMain = openSensors.length + ' Open';
-      secSub = getFriendlyName(openSensors[0]);
-    } else {
-      secSub = (allCovers.length + allLocks.length + allSensors.length) + ' closed';
-    }
-    html +=
-      '<button class="home-pulse-card ' + (hasSecAlert ? 'is-alert' : 'is-secure') + ' focusable" data-focus-id="home-pulse-security" data-jump="security">' +
-        '<div>' +
-          '<div class="home-pulse-head">' +
-            '<div class="home-pulse-kicker"><i class="mdi ' + (hasSecAlert ? 'mdi-shield-alert' : 'mdi-shield-check') + '"></i>Home Security</div>' +
-            '<span class="tile-state-pill">' + (hasSecAlert ? 'ATTENTION' : 'SECURE') + '</span>' +
-          '</div>' +
-          '<div class="home-pulse-main">' + escapeHtml(secMain) + '</div>' +
-        '</div>' +
-        '<div class="home-pulse-foot">' +
-          '<span>' + escapeHtml(secSub) + '</span>' +
-          '<span>' + (notificationsList.length > 0 ? ('<strong>' + notificationsList.length + ' alert' + (notificationsList.length === 1 ? '' : 's') + '</strong>') : 'No alerts') + '</span>' +
-        '</div>' +
-      '</button>';
-
-    html += '</div>';
-
-    // 2. QUICK SCENES & ROUTINES STRIP (top 6 scenes/scripts, favorited first)
-    if (allRoutines.length > 0) {
-      var quickScenes = [];
-      for (var fr = 0; fr < allRoutines.length; fr++) {
-        if (isFavorite(allRoutines[fr].entity_id)) { quickScenes.push(allRoutines[fr]); }
-      }
-      for (var ar = 0; ar < allRoutines.length && quickScenes.length < 6; ar++) {
-        if (quickScenes.indexOf(allRoutines[ar]) === -1) { quickScenes.push(allRoutines[ar]); }
-      }
-      html += '<div class="home-scenes-row">';
-      for (var qs = 0; qs < quickScenes.length && qs < 6; qs++) {
-        var rSt = quickScenes[qs];
-        var rDom = getDomain(rSt.entity_id);
-        var rIcon = rDom === 'scene' ? 'palette' : 'script-text-play';
-        html += '<button class="home-scene-pill focusable" data-focus-id="home-scene-' + qs + '" data-routine-id="' + escapeHtml(rSt.entity_id) + '" data-routine-dom="' + rDom + '">' + getEntityIconHtml(rSt, rIcon) + '<span>' + escapeHtml(getFriendlyName(rSt)) + '</span></button>';
-      }
-      html += '<button class="home-scene-pill focusable" data-focus-id="home-scenes-more" data-jump="routines" style="color:#94a3b8;"><i class="mdi mdi-dots-horizontal" style="color:#94a3b8;"></i><span>All Routines</span></button>';
-      html += '</div>';
-    }
-
-    // 3. UNREAD NOTIFICATIONS BANNER (only if present)
-    if (notificationsList.length > 0) {
-      var topN = notificationsList[0];
-      var nText = (topN.title ? (topN.title + ': ') : '') + (topN.message || '');
-      if (nText.length > 110) { nText = nText.slice(0, 107) + '...'; }
-      html += '<button class="alert-banner focusable" data-focus-id="home-notif-banner" data-jump="notifications"><span><i class="mdi mdi-bell-ring" style="margin-right:10px;"></i> ' + escapeHtml(nText) + (notificationsList.length > 1 ? (' (+' + (notificationsList.length - 1) + ' more)') : '') + '</span><span>View &rsaquo;</span></button>';
-    }
-
-    // 4. ACTIVE RIGHT NOW DYNAMIC BOARD
-    html +=
-      '<div class="home-active-head">' +
-        '<div class="home-active-title-wrap">' +
-          '<div class="home-active-title">Active Right Now</div>' +
-          '<span class="home-active-pill' + (totalActive === 0 ? ' is-quiet' : '') + '">' + (totalActive === 0 ? 'All Quiet' : (totalActive + ' Active')) + '</span>' +
-        '</div>' +
-      '</div>';
-
-    if (totalActive === 0) {
-      html +=
-        '<div class="home-quiet-card">' +
-          '<div class="home-quiet-icon"><i class="mdi mdi-check-circle-outline"></i></div>' +
-          '<div class="home-quiet-title">Everything is Off &amp; Secured</div>' +
-          '<div class="home-quiet-sub">Lights, fans, media, and climate are idle, and all doors and garages are closed.</div>' +
-          '<div class="home-quiet-links">' +
-            '<button class="home-scene-pill focusable" data-focus-id="home-q-rooms" data-jump="rooms"><i class="mdi mdi-floor-plan"></i><span>Rooms</span></button>' +
-            '<button class="home-scene-pill focusable" data-focus-id="home-q-lights" data-jump="lights"><i class="mdi mdi-lightbulb-outline"></i><span>Lights</span></button>' +
-            '<button class="home-scene-pill focusable" data-focus-id="home-q-cams" data-jump="cameras"><i class="mdi mdi-cctv"></i><span>Cameras</span></button>' +
-            (eSnap.hasEnergy ? '<button class="home-scene-pill focusable" data-focus-id="home-q-energy" data-jump="energy"><i class="mdi mdi-solar-power-variant"></i><span>Energy</span></button>' : '') +
-          '</div>' +
-        '</div>';
-    } else {
-      html += '<div class="home-active-grid">';
-
-      // A. Open Covers / Garages (highest priority)
-      for (var oc = 0; oc < openCovers.length; oc++) {
-        var ocv = openCovers[oc];
-        html +=
-          '<div class="active-card is-alert">' +
-            '<div class="active-card-top">' +
-              '<div class="active-card-left">' +
-                '<div class="active-card-icon">' + getEntityIconHtml(ocv, 'garage-open') + '</div>' +
-                '<div class="active-card-info"><div class="active-card-name">' + escapeHtml(getFriendlyName(ocv)) + '</div><div class="active-card-sub">' + escapeHtml(client.getAreaName(ocv.entity_id)) + ' \u00B7 OPEN</div></div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="active-card-actions">' +
-              '<button class="active-mini-btn danger focusable" data-focus-id="hact-cov-' + escapeHtml(ocv.entity_id) + '" data-sec-dom="cover" data-sec-svc="close_cover" data-entity-id="' + escapeHtml(ocv.entity_id) + '">Close</button>' +
-            '</div>' +
-          '</div>';
-      }
-
-      // B. Unlocked Locks
-      for (var ul = 0; ul < unlockedLocks.length; ul++) {
-        var ulk = unlockedLocks[ul];
-        html +=
-          '<div class="active-card is-warn">' +
-            '<div class="active-card-top">' +
-              '<div class="active-card-left">' +
-                '<div class="active-card-icon"><i class="mdi mdi-lock-open-variant"></i></div>' +
-                '<div class="active-card-info"><div class="active-card-name">' + escapeHtml(getFriendlyName(ulk)) + '</div><div class="active-card-sub">' + escapeHtml(client.getAreaName(ulk.entity_id)) + ' \u00B7 UNLOCKED</div></div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="active-card-actions">' +
-              '<button class="active-mini-btn focusable" data-focus-id="hact-lck-' + escapeHtml(ulk.entity_id) + '" data-sec-dom="lock" data-sec-svc="lock" data-entity-id="' + escapeHtml(ulk.entity_id) + '">Lock Now</button>' +
-            '</div>' +
-          '</div>';
-      }
-
-      // C. Open Door/Window Sensors
-      for (var os = 0; os < openSensors.length; os++) {
-        var osn = openSensors[os];
-        var osDc = osn.attributes ? osn.attributes.device_class : 'door';
-        var osIco = osDc === 'window' ? 'window-open-variant' : 'door-open';
-        html +=
-          '<div class="active-card is-warn">' +
-            '<div class="active-card-top">' +
-              '<div class="active-card-left">' +
-                '<div class="active-card-icon"><i class="mdi mdi-' + osIco + '"></i></div>' +
-                '<div class="active-card-info"><div class="active-card-name">' + escapeHtml(getFriendlyName(osn)) + '</div><div class="active-card-sub">' + escapeHtml(client.getAreaName(osn.entity_id)) + ' \u00B7 OPEN</div></div>' +
-              '</div>' +
-              '<span class="tile-state-pill">OPEN</span>' +
-            '</div>' +
-            '<div class="active-card-actions">' +
-              '<button class="active-mini-btn focusable" data-focus-id="hact-sen-' + escapeHtml(osn.entity_id) + '" data-jump="security">Inspect</button>' +
-            '</div>' +
-          '</div>';
-      }
-
-      // D. Active Climate Zones (heating / cooling)
-      for (var ac = 0; ac < activeClimates.length; ac++) {
-        var acObj = activeClimates[ac];
-        var acSt = acObj.st;
-        var acAttrs = acSt.attributes || {};
-        var curT = acAttrs.current_temperature !== undefined ? (Math.round(acAttrs.current_temperature) + '\u00B0') : '--';
-        var tgtT = acObj.info.kind === 'range' ? (acObj.info.low + '\u00B0\u2013' + acObj.info.high + '\u00B0') : (acObj.info.value !== undefined ? (acObj.info.value + '\u00B0') : '--');
-        var isHeat = acObj.action === 'heating';
-        html +=
-          '<div class="active-card ' + (isHeat ? 'is-heat' : 'is-cool') + '">' +
-            '<div class="active-card-top">' +
-              '<div class="active-card-left">' +
-                '<div class="active-card-icon"><i class="mdi ' + (isHeat ? 'mdi-fire' : 'mdi-snowflake') + '"></i></div>' +
-                '<div class="active-card-info"><div class="active-card-name">' + escapeHtml(getFriendlyName(acSt)) + '</div><div class="active-card-sub">' + (isHeat ? 'Heating' : 'Cooling') + ' \u00B7 ' + curT + ' &rarr; ' + tgtT + '</div></div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="active-card-actions">' +
-              '<button class="active-mini-btn climate-btn focusable" data-focus-id="hact-cdown-' + escapeHtml(acSt.entity_id) + '" data-entity-id="' + escapeHtml(acSt.entity_id) + '" data-clim-action="down">&minus;</button>' +
-              '<button class="active-mini-btn climate-btn focusable" data-focus-id="hact-cup-' + escapeHtml(acSt.entity_id) + '" data-entity-id="' + escapeHtml(acSt.entity_id) + '" data-clim-action="up">+</button>' +
-            '</div>' +
-          '</div>';
-      }
-
-      // E. Active Media Players (playing)
-      for (var am = 0; am < activeMedia.length; am++) {
-        var amSt = activeMedia[am];
-        var amAttrs = amSt.attributes || {};
-        var amTitle = amAttrs.media_title || amAttrs.app_name || 'Playing';
-        html +=
-          '<div class="active-card is-media">' +
-            '<div class="active-card-top">' +
-              '<div class="active-card-left">' +
-                '<div class="active-card-icon">' + getEntityIconHtml(amSt, amAttrs.device_class === 'tv' ? 'television' : 'speaker') + '</div>' +
-                '<div class="active-card-info"><div class="active-card-name">' + escapeHtml(getFriendlyName(amSt)) + '</div><div class="active-card-sub">' + escapeHtml(amTitle) + '</div></div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="active-card-actions">' +
-              '<button class="active-mini-btn focusable" data-focus-id="hact-mpause-' + escapeHtml(amSt.entity_id) + '" data-media-act="play_pause" data-entity-id="' + escapeHtml(amSt.entity_id) + '"><i class="mdi mdi-pause"></i></button>' +
-              '<button class="active-mini-btn focusable" data-focus-id="hact-mvdn-' + escapeHtml(amSt.entity_id) + '" data-media-act="vol_down" data-entity-id="' + escapeHtml(amSt.entity_id) + '"><i class="mdi mdi-volume-minus"></i></button>' +
-              '<button class="active-mini-btn focusable" data-focus-id="hact-mvup-' + escapeHtml(amSt.entity_id) + '" data-media-act="vol_up" data-entity-id="' + escapeHtml(amSt.entity_id) + '"><i class="mdi mdi-volume-plus"></i></button>' +
-            '</div>' +
-          '</div>';
-      }
-
-      // F. Active Lights ON
-      for (var al = 0; al < activeLights.length; al++) {
-        var alSt = activeLights[al];
-        var alAttrs = alSt.attributes || {};
-        var alBri = alAttrs.brightness !== undefined && alAttrs.brightness !== null
-          ? Math.max(1, Math.round((alAttrs.brightness / 255) * 100)) + '%'
-          : 'ON';
-        var alModes = alAttrs.supported_color_modes || [];
-        var alDim = alModes.indexOf('brightness') !== -1 || alModes.indexOf('color_temp') !== -1 || alModes.indexOf('hs') !== -1 || alModes.indexOf('rgb') !== -1 || alModes.indexOf('xy') !== -1;
-        var alStyle = '';
-        var alIcoStyle = '';
-        if (alAttrs.rgb_color && alAttrs.rgb_color.length === 3) {
-          var r = alAttrs.rgb_color[0], g = alAttrs.rgb_color[1], b = alAttrs.rgb_color[2];
-          if (Math.max(r, g, b) >= 75) {
-            alStyle = ' style="border-color:rgba(' + r + ',' + g + ',' + b + ',0.48);"';
-            alIcoStyle = ' style="background-color:rgba(' + r + ',' + g + ',' + b + ',0.26);color:rgb(' + r + ',' + g + ',' + b + ');"';
-          }
-        }
-        html +=
-          '<div class="active-card is-light"' + alStyle + '>' +
-            '<div class="active-card-top">' +
-              '<div class="active-card-left">' +
-                '<div class="active-card-icon"' + alIcoStyle + '>' + getEntityIconHtml(alSt, 'lightbulb-on') + '</div>' +
-                '<div class="active-card-info"><div class="active-card-name">' + escapeHtml(getFriendlyName(alSt)) + '</div><div class="active-card-sub">' + escapeHtml(client.getAreaName(alSt.entity_id)) + ' \u00B7 ' + alBri + '</div></div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="active-card-actions">' +
-              (alDim ? '<button class="active-mini-btn tile-adjust-btn focusable" data-focus-id="home-adj-' + escapeHtml(alSt.entity_id) + '" data-adjust-id="' + escapeHtml(alSt.entity_id) + '" data-adjust-type="light">Adjust</button>' : '') +
-              '<button class="active-mini-btn tile-main-btn focusable" data-focus-id="hact-l-' + escapeHtml(alSt.entity_id) + '" data-entity-id="' + escapeHtml(alSt.entity_id) + '" data-domain="' + getDomain(alSt.entity_id) + '">Turn Off</button>' +
-            '</div>' +
-          '</div>';
-      }
-
-      // G. Active Fans ON
-      for (var af = 0; af < activeFans.length; af++) {
-        var afSt = activeFans[af];
-        var afAttrs = afSt.attributes || {};
-        var afPct = afAttrs.percentage !== undefined && afAttrs.percentage !== null ? (afAttrs.percentage + '%') : 'ON';
-        var afHasSpd = getDomain(afSt.entity_id) === 'fan' && afAttrs.percentage !== undefined;
-        html +=
-          '<div class="active-card is-fan">' +
-            '<div class="active-card-top">' +
-              '<div class="active-card-left">' +
-                '<div class="active-card-icon">' + getEntityIconHtml(afSt, 'fan') + '</div>' +
-                '<div class="active-card-info"><div class="active-card-name">' + escapeHtml(getFriendlyName(afSt)) + '</div><div class="active-card-sub">' + escapeHtml(client.getAreaName(afSt.entity_id)) + ' \u00B7 ' + afPct + '</div></div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="active-card-actions">' +
-              (afHasSpd ? '<button class="active-mini-btn tile-adjust-btn focusable" data-focus-id="home-adj-' + escapeHtml(afSt.entity_id) + '" data-adjust-id="' + escapeHtml(afSt.entity_id) + '" data-adjust-type="fan">Speed</button>' : '') +
-              '<button class="active-mini-btn tile-main-btn focusable" data-focus-id="hact-f-' + escapeHtml(afSt.entity_id) + '" data-entity-id="' + escapeHtml(afSt.entity_id) + '" data-domain="' + getDomain(afSt.entity_id) + '">Turn Off</button>' +
-            '</div>' +
-          '</div>';
-      }
-
-      // H. Active Vacuums
-      for (var av = 0; av < activeVacs.length; av++) {
-        var avSt = activeVacs[av];
-        var avBat = avSt.attributes && avSt.attributes.battery_level !== undefined ? (Math.round(avSt.attributes.battery_level) + '%') : '';
-        html +=
-          '<div class="active-card is-fan">' +
-            '<div class="active-card-top">' +
-              '<div class="active-card-left">' +
-                '<div class="active-card-icon"><i class="mdi mdi-robot-vacuum"></i></div>' +
-                '<div class="active-card-info"><div class="active-card-name">' + escapeHtml(getFriendlyName(avSt)) + '</div><div class="active-card-sub">' + escapeHtml(avSt.state.toUpperCase()) + (avBat ? (' \u00B7 ' + avBat) : '') + '</div></div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="active-card-actions">' +
-              '<button class="active-mini-btn focusable" data-focus-id="hact-vp-' + escapeHtml(avSt.entity_id) + '" data-sec-dom="vacuum" data-sec-svc="pause" data-entity-id="' + escapeHtml(avSt.entity_id) + '">Pause</button>' +
-              '<button class="active-mini-btn focusable" data-focus-id="hact-vd-' + escapeHtml(avSt.entity_id) + '" data-sec-dom="vacuum" data-sec-svc="return_to_base" data-entity-id="' + escapeHtml(avSt.entity_id) + '">Dock</button>' +
-            '</div>' +
-          '</div>';
-      }
-
-      html += '</div>';
-    }
-
-    bodyEl.innerHTML = html;
-    bodyEl.className = 'content-body';
+    var fsBtn = document.getElementById('home-fullscreen-amb');
+    if (fsBtn) { fsBtn.onclick = function () { openAmbientMode(); }; }
+    var exBtn = document.getElementById('home-amb-exit-demo');
+    if (exBtn) { exBtn.onclick = function () { exitDemoMode(); }; }
 
     var jumpBtns = bodyEl.querySelectorAll('[data-jump]');
     for (var jb = 0; jb < jumpBtns.length; jb++) {
@@ -2371,8 +2120,6 @@
         switchTab(this.getAttribute('data-jump'));
       };
     }
-
-    bindTileAndClimateControls(bodyEl);
   }
 
   /* ==================== LIGHTS ==================== */

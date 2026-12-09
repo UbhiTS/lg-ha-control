@@ -4024,6 +4024,190 @@ button, input {
   border-radius: 11px;
 }
 
+/* ==================== AMBIENT HOME SCREEN (v1.9.0) ==================== */
+.main.is-home-ambient {
+  padding: 34px 52px 36px 52px;
+  background: -webkit-radial-gradient(50% 38%, circle, rgba(22, 42, 82, 0.55) 0%, rgba(6, 11, 24, 0.25) 68%, transparent 100%);
+  background: radial-gradient(circle at 50% 38%, rgba(22, 42, 82, 0.55) 0%, rgba(6, 11, 24, 0.25) 68%, transparent 100%);
+}
+
+.main.is-home-ambient .main-header {
+  display: none;
+}
+
+.main.is-home-ambient .content-scroll {
+  overflow: hidden;
+  display: -webkit-flex;
+  display: flex;
+}
+
+.main.is-home-ambient .content-body {
+  width: 100%;
+  height: 100%;
+  padding-bottom: 0;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.home-amb-top {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.home-amb-greet {
+  font-size: 24px;
+  font-weight: 500;
+  color: rgba(226, 232, 240, 0.78);
+  letter-spacing: 0.3px;
+}
+
+.home-amb-top-right {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.home-amb-action-pill {
+  padding: 8px 16px;
+  margin-left: 10px;
+  border-radius: 20px;
+  border: 2px solid rgba(255, 255, 255, 0.10);
+  background-color: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.home-amb-action-pill .mdi {
+  margin-right: 7px;
+  font-size: 18px;
+  color: #38bdf8;
+}
+
+.home-amb-action-pill.danger {
+  background-color: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.38);
+  color: #fecaca;
+}
+
+.home-amb-action-pill.danger .mdi {
+  color: #fb7185;
+}
+
+.home-amb-action-pill.focused {
+  background-color: #0284c7;
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(24, 188, 242, 0.38);
+}
+
+.home-amb-action-pill.focused .mdi {
+  color: #ffffff;
+}
+
+.home-amb-center {
+  text-align: center;
+  margin: auto 0;
+}
+
+.home-amb-clock {
+  font-size: 158px;
+  font-weight: 200;
+  color: #ffffff;
+  letter-spacing: 4px;
+  line-height: 1;
+  text-shadow: 0 14px 48px rgba(0, 0, 0, 0.65);
+}
+
+.home-amb-date {
+  font-size: 30px;
+  font-weight: 400;
+  color: #94a3b8;
+  margin-top: 14px;
+  letter-spacing: 1px;
+}
+
+.home-amb-weather-btn {
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+  margin-top: 28px;
+  padding: 14px 28px;
+  border-radius: 30px;
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 2px solid rgba(255, 255, 255, 0.10);
+  font-size: 25px;
+  font-weight: 500;
+  color: #e2e8f0;
+  cursor: pointer;
+}
+
+.home-amb-weather-btn .mdi {
+  font-size: 32px;
+  color: #38bdf8;
+  margin-right: 12px;
+}
+
+.home-amb-weather-btn.focused {
+  background-color: rgba(2, 132, 199, 0.42);
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 10px 28px rgba(24, 188, 242, 0.38);
+}
+
+.home-amb-dock {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-justify-content: center;
+  justify-content: center;
+  -webkit-align-items: stretch;
+  align-items: stretch;
+}
+
+.home-amb-dock-btn {
+  -webkit-flex: 1;
+  flex: 1;
+  max-width: 280px;
+  margin: 0 9px;
+  padding: 18px 22px;
+  border-radius: 20px;
+  background-color: rgba(15, 23, 42, 0.65);
+  border: 2px solid rgba(255, 255, 255, 0.09);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.home-amb-dock-btn.alert {
+  background-color: rgba(127, 29, 29, 0.46);
+  border-color: rgba(248, 113, 113, 0.48);
+}
+
+.home-amb-dock-btn.focused {
+  background-color: rgba(14, 46, 82, 0.90);
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.42), 0 12px 26px rgba(24, 188, 242, 0.34);
+}
+
 .home-quiet-card {
   padding: 46px 40px;
   border-radius: 24px;
