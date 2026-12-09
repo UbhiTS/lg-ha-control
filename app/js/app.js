@@ -2408,7 +2408,6 @@
             '<i class="mdi mdi-lightbulb-on"></i>' + lightsOn + ' Light' + (lightsOn === 1 ? '' : 's') +
           '</button>' +
           (totalPeople > 0 ? '<button class="cockpit-pill home-ppl focusable" data-focus-id="cockpit-people" data-jump="rooms"><i class="mdi mdi-account-group"></i>' + homeResidents + ' Home</button>' : '') +
-          '<button id="cockpit-ambient-btn" class="cockpit-pill focusable" data-focus-id="cockpit-ambient"><i class="mdi mdi-television-ambient-light"></i>Ambient</button>' +
           (demoMode ? '<button id="cockpit-exit-demo" class="cockpit-pill focusable" data-focus-id="cockpit-exit-demo">Exit Demo</button>' : '') +
         '</div>' +
       '</div>';
@@ -2506,8 +2505,6 @@
     bodyEl.innerHTML = bannerHtml + kpiRowHtml + mainRowHtml;
     bodyEl.className = 'content-body';
 
-    var ambBtn = document.getElementById('cockpit-ambient-btn');
-    if (ambBtn) { ambBtn.onclick = function () { openAmbientMode(); }; }
     var exBtn = document.getElementById('cockpit-exit-demo');
     if (exBtn) { exBtn.onclick = function () { exitDemoMode(); }; }
 
