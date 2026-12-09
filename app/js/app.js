@@ -23,6 +23,9 @@
   var sidebarReorderMode = false;
   var sidebarPickedTab = null;
   var sidebarDragTab = null;
+  var roomReorderMode = false;
+  var roomPickedName = null;
+  var roomDragName = null;
   var longPressTimer = null;
   var suppressNextClick = false;
   var DEFAULT_SIDEBAR_ORDER = ['home', 'rooms', 'lights', 'fans', 'thermostats', 'energy', 'cameras', 'media', 'security', 'routines', 'vacuum', 'notifications', 'settings'];
@@ -1051,6 +1054,9 @@
     reorderPickedId = null;
     dragSourceId = null;
     dragOverId = null;
+    roomReorderMode = false;
+    roomPickedName = null;
+    roomDragName = null;
     if (tab === 'lights') { selectedLightFilter = null; }
     else if (tab === 'fans') { selectedFanFilter = null; }
     else if (tab === 'thermostats') { selectedThermostatFilter = null; }
@@ -1223,7 +1229,7 @@
       renderSettingsTab(titleEl, subEl, actionsEl, bodyEl);
     }
 
-    if (demoMode && activeTab !== 'settings' && !reorderMode) {
+    if (demoMode && activeTab !== 'settings' && !reorderMode && !roomReorderMode) {
       var exitDemoHtml = '<button id="header-exit-demo" class="btn btn-ghost focusable" data-focus-id="header-exit-demo" style="margin-left:10px;">Exit Demo</button>';
       actionsEl.innerHTML += exitDemoHtml;
       var exDemoBtn = document.getElementById('header-exit-demo');
@@ -2860,7 +2866,47 @@
       if (bl === config.defaultArea && al !== config.defaultArea) { return 1; }
       return al < bl ? -1 : (al > bl ? 1 : 0);
     });
+
+    if (customOrders.rooms && customOrders.rooms.length && names.length > 1) {
+      var rRank = {};
+      for (var ri = 0; ri < customOrders.rooms.length; ri++) {
+        rRank[String(customOrders.rooms[ri]).toLowerCase()] = ri;
+      }
+      names.sort(function (a, b) {
+        var ak = a.name.toLowerCase();
+        var bk = b.name.toLowerCase();
+        var ra = rRank.hasOwnProperty(ak) ? rRank[ak] : 999999;
+        var rb = rRank.hasOwnProperty(bk) ? rRank[bk] : 999999;
+        if (ra !== rb) { return ra - rb; }
+        return 0;
+      });
+    }
     return names;
+  }
+
+  function moveRoomInOrder(currentKeys, fromKey, toKey) {
+    if (!fromKey || !toKey || fromKey === toKey) { return; }
+    var base = (customOrders.rooms && customOrders.rooms.length) ? customOrders.rooms.slice() : [];
+    for (var i = 0; i < currentKeys.length; i++) {
+      if (base.indexOf(currentKeys[i]) === -1) { base.push(currentKeys[i]); }
+    }
+    var fromIdx = base.indexOf(fromKey);
+    var toIdx = base.indexOf(toKey);
+    if (fromIdx === -1 || toIdx === -1) { return; }
+    base.splice(fromIdx, 1);
+    base.splice(toIdx, 0, fromKey);
+    customOrders.rooms = base;
+    saveCustomOrders();
+    roomPickedName = null;
+    roomDragName = null;
+    renderCurrentTab(true);
+  }
+
+  function stepRoomInOrder(currentKeys, key, delta) {
+    var idx = currentKeys.indexOf(key);
+    var targetIdx = idx + delta;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= currentKeys.length) { return; }
+    moveRoomInOrder(currentKeys, key, currentKeys[targetIdx]);
   }
 
   function renderRoomsTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
@@ -2898,27 +2944,37 @@
     var roomClim = climByRoom[activeRoom.name.toLowerCase()] || null;
 
     // Build vertical Rooms list bar (left rail)
-    var railHtml = '<div id="rooms-rail" class="rooms-rail">';
+    var roomKeys = [];
+    var railHtml = '<div id="rooms-rail" class="rooms-rail' + (roomReorderMode ? ' rooms-reordering' : '') + '">';
     for (var p = 0; p < rooms.length; p++) {
       var rm = rooms[p];
-      var isAct = rm.name.toLowerCase() === activeRoom.name.toLowerCase();
+      var rmKey = rm.name.toLowerCase();
+      roomKeys.push(rmKey);
+      var isAct = rmKey === activeRoom.name.toLowerCase();
+      var isPicked = roomReorderMode && roomPickedName === rmKey;
       var rmLightsOn = 0;
       for (var rl2 = 0; rl2 < rm.lights.length; rl2++) { if (rm.lights[rl2].state === 'on') { rmLightsOn++; } }
-      var rmClim = climByRoom[rm.name.toLowerCase()];
+      var rmClim = climByRoom[rmKey];
       var rmSub = rmLightsOn > 0
         ? (rmLightsOn + ' on \u00B7 ' + rm.count + ' total')
         : (rm.count + ' device' + (rm.count === 1 ? '' : 's'));
+      var rightHtml = roomReorderMode
+        ? ('<span class="nav-move-group">' +
+            '<button class="nav-move-btn focusable" data-focus-id="rm-u-' + p + '" data-room-step="-1" data-room-key="' + escapeHtml(rmKey) + '" title="Move Up">&#9650;</button>' +
+            '<button class="nav-move-btn focusable" data-focus-id="rm-d-' + p + '" data-room-step="1" data-room-key="' + escapeHtml(rmKey) + '" title="Move Down">&#9660;</button>' +
+          '</span>')
+        : ('<div class="room-rail-meta">' +
+            (rmClim && rmClim.temp !== null ? '<span class="room-rail-temp">' + Math.round(rmClim.temp) + '\u00B0</span>' : '') +
+            (rmLightsOn > 0 ? '<span class="room-rail-dot"></span>' : '') +
+          '</div>');
       railHtml +=
-        '<button class="room-rail-item focusable' + (isAct ? ' active' : '') + '" data-focus-id="rfilter-' + p + '" data-room-name="' + escapeHtml(rm.name) + '">' +
+        '<div class="room-rail-item focusable' + (isAct ? ' active' : '') + (isPicked ? ' reorder-picked' : '') + '" data-focus-id="rfilter-' + p + '" data-room-name="' + escapeHtml(rm.name) + '" data-room-key="' + escapeHtml(rmKey) + '">' +
           '<div class="room-rail-left">' +
             '<div class="room-rail-name">' + escapeHtml(rm.name) + '</div>' +
             '<div class="room-rail-sub">' + escapeHtml(rmSub) + '</div>' +
           '</div>' +
-          '<div class="room-rail-meta">' +
-            (rmClim && rmClim.temp !== null ? '<span class="room-rail-temp">' + Math.round(rmClim.temp) + '\u00B0</span>' : '') +
-            (rmLightsOn > 0 ? '<span class="room-rail-dot"></span>' : '') +
-          '</div>' +
-        '</button>';
+          rightHtml +
+        '</div>';
     }
     railHtml += '</div>';
 
@@ -2932,7 +2988,25 @@
         }
       }
     }
-    if (roomLightsOnIds.length > 0) {
+    if (roomReorderMode) {
+      actionsEl.innerHTML =
+        '<button id="room-reorder-reset" class="btn btn-ghost focusable" data-focus-id="room-reorder-reset">Reset Order</button>' +
+        '<button id="room-reorder-done" class="btn btn-primary focusable" data-focus-id="room-reorder-done">Done</button>';
+      document.getElementById('room-reorder-reset').onclick = function () {
+        delete customOrders.rooms;
+        saveCustomOrders();
+        roomPickedName = null;
+        roomDragName = null;
+        showToast('Room order reset');
+        renderCurrentTab(true);
+      };
+      document.getElementById('room-reorder-done').onclick = function () {
+        roomReorderMode = false;
+        roomPickedName = null;
+        roomDragName = null;
+        renderCurrentTab(true);
+      };
+    } else if (roomLightsOnIds.length > 0) {
       actionsEl.innerHTML = '<button id="room-lights-off-btn" class="btn btn-danger focusable" data-focus-id="room-lights-off">Room Lights Off (' + roomLightsOnIds.length + ')</button>';
       document.getElementById('room-lights-off-btn').onclick = function () {
         client.callService('homeassistant', 'turn_off', { entity_id: roomLightsOnIds });
@@ -3014,9 +3088,60 @@
     var railBtns = bodyEl.querySelectorAll('.room-rail-item');
     for (var rp = 0; rp < railBtns.length; rp++) {
       railBtns[rp].onclick = function () {
+        if (roomReorderMode) {
+          var rk = this.getAttribute('data-room-key');
+          if (!roomPickedName) {
+            roomPickedName = rk;
+            showToast('Click another room to place it there');
+            renderCurrentTab(true);
+          } else if (roomPickedName === rk) {
+            roomPickedName = null;
+            renderCurrentTab(true);
+          } else {
+            moveRoomInOrder(roomKeys, roomPickedName, rk);
+            showToast('Room moved');
+          }
+          return;
+        }
         selectedRoomName = this.getAttribute('data-room-name');
         stopCameraPolling();
         renderCurrentTab(true);
+      };
+      if (roomReorderMode) {
+        railBtns[rp].onmousedown = function (e) {
+          if (e && e.target && e.target.className && e.target.className.indexOf('nav-move-btn') !== -1) { return; }
+          roomDragName = this.getAttribute('data-room-key');
+          if (this.className.indexOf('reorder-picked') === -1) { this.className += ' reorder-picked'; }
+        };
+        railBtns[rp].onmouseenter = function () {
+          if (!roomDragName) { return; }
+          var rk = this.getAttribute('data-room-key');
+          if (rk && rk !== roomDragName && this.className.indexOf('reorder-drop-over') === -1) {
+            this.className += ' reorder-drop-over';
+          }
+        };
+        railBtns[rp].onmouseleave = function () {
+          this.className = this.className.replace(/\breorder-drop-over\b/g, '').replace(/\s+/g, ' ').trim();
+        };
+        railBtns[rp].onmouseup = function () {
+          if (!roomDragName) { return; }
+          var src = roomDragName;
+          var dst = this.getAttribute('data-room-key');
+          roomDragName = null;
+          if (dst && dst !== src) {
+            moveRoomInOrder(roomKeys, src, dst);
+            showToast('Room moved');
+          } else {
+            renderCurrentTab(true);
+          }
+        };
+      }
+    }
+    var stepBtns = bodyEl.querySelectorAll('[data-room-step]');
+    for (var rsBtn = 0; rsBtn < stepBtns.length; rsBtn++) {
+      stepBtns[rsBtn].onclick = function (e) {
+        if (e && e.stopPropagation) { e.stopPropagation(); }
+        stepRoomInOrder(roomKeys, this.getAttribute('data-room-key'), parseInt(this.getAttribute('data-room-step'), 10));
       };
     }
 
@@ -6091,6 +6216,23 @@
         return;
       }
 
+      // 1b. Long-press on a Room item in the Rooms rail -> enter Room Reorder Mode
+      var roomItem = findAncestorWithAttr(targetEl, 'data-room-key');
+      if (roomItem && activeTab === 'rooms') {
+        var rKey = roomItem.getAttribute('data-room-key');
+        reorderMode = false;
+        reorderPickedId = null;
+        sidebarReorderMode = false;
+        sidebarPickedTab = null;
+        renderSidebarReorderControls();
+        roomReorderMode = true;
+        roomPickedName = rKey;
+        roomDragName = rKey;
+        renderCurrentTab(true);
+        showToast('Reordering rooms \u2014 drag, click destination, use \u25B2 \u25BC, or tap Done');
+        return;
+      }
+
       // 2. Long-press on any reorderable card (works on Home AND every category tab!)
       if (activeTab !== 'home' && activeTab !== 'lights' && activeTab !== 'fans' &&
           activeTab !== 'thermostats' && activeTab !== 'cameras' && activeTab !== 'media' &&
@@ -6121,7 +6263,7 @@
     document.addEventListener('mousedown', function (e) {
       if (e.button !== undefined && e.button !== 0) { return; }
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) { return; }
-      if (reorderMode || sidebarReorderMode) { return; }
+      if (reorderMode || sidebarReorderMode || roomReorderMode) { return; }
       cancelLongPress();
       var startTarget = e.target;
       var startX = e.clientX;
@@ -6238,7 +6380,7 @@
 
     TVNav.init({
       onLongOk: function (focusedEl) {
-        if (!reorderMode && !sidebarReorderMode) {
+        if (!reorderMode && !sidebarReorderMode && !roomReorderMode) {
           triggerLongPressOn(focusedEl);
         }
       },
@@ -6247,6 +6389,13 @@
         if (exitModalOpen) { closeExitModal(); return; }
         if (activeCameraIndex !== -1) { closeCameraModal(); return; }
         if (activeModalEntityId) { closeDetailModal(); return; }
+        if (roomReorderMode) {
+          roomReorderMode = false;
+          roomPickedName = null;
+          roomDragName = null;
+          renderCurrentTab(true);
+          return;
+        }
         if (reorderMode) {
           reorderMode = false;
           reorderPickedId = null;

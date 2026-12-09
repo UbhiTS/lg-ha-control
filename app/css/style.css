@@ -5095,6 +5095,22 @@ button, input {
   border-radius: 3px;
 }
 
+.rooms-rail.rooms-reordering .room-rail-item {
+  border: 2px dashed rgba(56, 189, 248, 0.48);
+  cursor: move;
+  padding-right: 10px;
+}
+
+.rooms-rail.rooms-reordering .room-rail-item.reorder-picked {
+  border: 2px solid #fbbf24;
+  background-color: rgba(245, 158, 11, 0.22);
+}
+
+.rooms-rail.rooms-reordering .room-rail-item.reorder-drop-over {
+  border: 2px solid #4ade80;
+  background-color: rgba(34, 197, 94, 0.22);
+}
+
 .home-quiet-card {
   padding: 46px 40px;
   border-radius: 24px;
