@@ -2,6 +2,20 @@
 
 A fast, standalone, 100% generic LG webOS TV app (compatible from **webOS 3.5 / Chromium 38** through the latest webOS TVs) for controlling any Home Assistant instance with either the **D-Pad** or **LG Magic Remote Air Mouse + Scroll Wheel**.
 
+## Screenshots
+
+| Home Overview | Lights & Smart Plugs |
+|---|---|
+| ![Home Overview](store-assets/screenshot-1-home.png) | ![Lights](store-assets/screenshot-2-lights.png) |
+
+| Thermostats | Cameras |
+|---|---|
+| ![Thermostats](store-assets/screenshot-3-thermostats.png) | ![Cameras](store-assets/screenshot-4-cameras.png) |
+
+| Easy QR Code & TV OAuth2 Sign-In |
+|---|
+| ![Sign In](store-assets/screenshot-5-signin.png) |
+
 ## Features
 
 - **Zero-Token OAuth2 Sign-In** (via bundled webOS JS service `com.ubhits.hacontrol.service`):
