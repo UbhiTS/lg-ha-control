@@ -75,6 +75,11 @@
   var climateSensorSet = {};
   var weatherForecastCache = { entityId: null, daily: [], hourly: [], fetchedAt: 0 };
   var weatherForecastFetching = false;
+  var stats24hCache = {};
+  var stats24hFetchedAt = 0;
+  var stats24hFetching = false;
+  var calendarMonthCache = { monthKey: '', byDate: {}, upcoming: [], fetchedAt: 0 };
+  var calendarFetching = false;
   var ambientActive = false;
   var ambientShiftTimer = null;
   var ambientShiftStep = 0;
@@ -285,20 +290,17 @@
     if (ambientActive) {
       renderAmbientMode();
     }
-    var hClock = document.getElementById('home-amb-clock');
+    var hClock = document.getElementById('cw-clock');
     if (hClock) {
       var hh = now.getHours();
       var mm = now.getMinutes();
       var ap = hh >= 12 ? 'PM' : 'AM';
       hh = hh % 12;
       if (hh === 0) { hh = 12; }
-      hClock.textContent = hh + ':' + (mm < 10 ? '0' + mm : '' + mm) + ' ' + ap;
-    }
-    var hDate = document.getElementById('home-amb-date');
-    if (hDate) {
-      var fullD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-      var fullM = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-      hDate.textContent = fullD[now.getDay()] + ', ' + fullM[now.getMonth()] + ' ' + now.getDate();
+      var tTxt = hh + ':' + (mm < 10 ? '0' + mm : '' + mm) + ' ' + ap;
+      hClock.textContent = tTxt;
+      var subTime = document.getElementById('cockpit-sub-time');
+      if (subTime) { subTime.textContent = tTxt; }
     }
   }
 
@@ -1150,8 +1152,8 @@
 
     var mainEl = document.getElementById('main');
     if (mainEl) {
-      var isHomeAmb = (activeTab === 'home') && (demoMode || config.haToken || config.refreshToken);
-      mainEl.className = isHomeAmb ? 'main is-home-ambient' : 'main';
+      var isHomeCockpit = (activeTab === 'home') && (demoMode || config.haToken || config.refreshToken);
+      mainEl.className = isHomeCockpit ? 'main is-home-cockpit' : 'main';
     }
 
     actionsEl.innerHTML = '';
@@ -1944,9 +1946,390 @@
     bindFavButtons(container);
   }
 
-  /* ==================== HOME SCREEN (AMBIENT DASHBOARD) ==================== */
+  /* ==================== HOME COCKPIT DASHBOARD (v2.0.0) ==================== */
+  function ensure24hSparklineStats(cfg) {
+    if (!client || !client.connected || typeof client.get24hStats !== 'function') { return; }
+    var now = new Date().getTime();
+    if (stats24hFetchedAt && (now - stats24hFetchedAt) < 300000) { return; }
+    if (stats24hFetching) { return; }
+
+    var ids = [];
+    if (cfg.loadPowerId) { ids.push(cfg.loadPowerId); }
+    if (cfg.solarPowerId) { ids.push(cfg.solarPowerId); }
+    if (cfg.batterySocId) { ids.push(cfg.batterySocId); }
+    for (var cs in climateSensorSet) {
+      if (climateSensorSet.hasOwnProperty(cs)) { ids.push(cs); break; }
+    }
+    if (ids.length === 0) { return; }
+
+    stats24hFetching = true;
+    client.get24hStats(ids, function (err, res) {
+      stats24hFetching = false;
+      if (!err && res) {
+        stats24hCache = res;
+        stats24hFetchedAt = new Date().getTime();
+        if (activeTab === 'home') { renderCurrentTab(true); }
+      }
+    });
+  }
+
+  function ensureCalendarMonthEvents() {
+    if (!client || !client.connected || typeof client.getCalendarEvents !== 'function') { return; }
+    var now = new Date();
+    var mKey = now.getFullYear() + '-' + now.getMonth();
+    var nowMs = now.getTime();
+    if (calendarMonthCache.monthKey === mKey && calendarMonthCache.fetchedAt && (nowMs - calendarMonthCache.fetchedAt) < 900000) {
+      return;
+    }
+    if (calendarFetching) { return; }
+
+    var calIds = [];
+    for (var id in client.states) {
+      if (client.states.hasOwnProperty(id) && getDomain(id) === 'calendar') {
+        calIds.push(id);
+      }
+    }
+    if (calIds.length === 0) { return; }
+
+    var start = new Date(now.getFullYear(), now.getMonth(), 1);
+    start.setDate(start.getDate() - 7);
+    var end = new Date(now.getFullYear(), now.getMonth() + 1, 14);
+
+    calendarFetching = true;
+    client.getCalendarEvents(calIds, start.toISOString(), end.toISOString(), function (err, resp) {
+      calendarFetching = false;
+      if (!err && resp) {
+        var byDate = {};
+        var upcoming = [];
+        var todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        for (var cid in resp) {
+          if (!resp.hasOwnProperty(cid) || !resp[cid] || !resp[cid].events) { continue; }
+          var evs = resp[cid].events;
+          var kind = /birthday/i.test(cid) ? 'birthday' : (/holiday/i.test(cid) ? 'holiday' : 'family');
+          for (var i = 0; i < evs.length; i++) {
+            var ev = evs[i];
+            if (!ev || !ev.start) { continue; }
+            var dk = String(ev.start).slice(0, 10);
+            if (!byDate[dk]) { byDate[dk] = { birthday: false, holiday: false, family: false, titles: [] }; }
+            byDate[dk][kind] = true;
+            if (ev.summary && byDate[dk].titles.indexOf(ev.summary) === -1) {
+              byDate[dk].titles.push(ev.summary);
+            }
+            var parts = dk.split('-');
+            if (parts.length === 3) {
+              var evMs = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10)).getTime();
+              if (!isNaN(evMs) && evMs >= todayMidnight) {
+                upcoming.push({ ms: evMs, dk: dk, summary: ev.summary || 'Event', kind: kind });
+              }
+            }
+          }
+        }
+        upcoming.sort(function (a, b) { return a.ms - b.ms; });
+        var dedup = [];
+        var seen = {};
+        for (var u = 0; u < upcoming.length; u++) {
+          var uk = upcoming[u].dk + '|' + upcoming[u].summary;
+          if (!seen[uk]) { seen[uk] = true; dedup.push(upcoming[u]); }
+        }
+        calendarMonthCache = { monthKey: mKey, byDate: byDate, upcoming: dedup, fetchedAt: new Date().getTime() };
+        if (activeTab === 'home') { renderCurrentTab(true); }
+      }
+    });
+  }
+
+  function extractSeriesValues(entityId, fallbackVal) {
+    var arr = entityId ? stats24hCache[entityId] : null;
+    var vals = [];
+    if (arr && arr.length > 1) {
+      for (var i = 0; i < arr.length; i++) {
+        var v = arr[i].mean !== undefined && arr[i].mean !== null ? arr[i].mean : arr[i].state;
+        if (v !== undefined && v !== null && !isNaN(parseFloat(v))) {
+          vals.push(parseFloat(v));
+        }
+      }
+    }
+    if (vals.length < 2) {
+      var fv = (fallbackVal !== null && fallbackVal !== undefined && !isNaN(fallbackVal)) ? fallbackVal : 0;
+      vals = [fv, fv, fv, fv];
+    }
+    return vals;
+  }
+
+  function buildSparklineSvg(values, color, gradId, forceZeroBase) {
+    var w = 260;
+    var h = 50;
+    var padTop = 6;
+    var padBot = 4;
+    var minV = values[0];
+    var maxV = values[0];
+    for (var i = 1; i < values.length; i++) {
+      if (values[i] < minV) { minV = values[i]; }
+      if (values[i] > maxV) { maxV = values[i]; }
+    }
+    if (forceZeroBase && minV > 0) { minV = 0; }
+    var flat = (maxV - minV) < 0.01;
+    var span = flat ? 1 : (maxV - minV);
+
+    var pts = [];
+    var stepX = values.length > 1 ? (w / (values.length - 1)) : w;
+    for (var k = 0; k < values.length; k++) {
+      var x = k * stepX;
+      var y = flat ? (h * 0.45) : (padTop + (1 - ((values[k] - minV) / span)) * (h - padTop - padBot));
+      pts.push(x.toFixed(1) + ',' + y.toFixed(1));
+    }
+    var linePath = 'M ' + pts.join(' L ');
+    var areaPath = linePath + ' L ' + w + ',' + h + ' L 0,' + h + ' Z';
+
+    return (
+      '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="50" preserveAspectRatio="none">' +
+        '<defs>' +
+          '<linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0%" stop-color="' + color + '" stop-opacity="0.34"/>' +
+            '<stop offset="100%" stop-color="' + color + '" stop-opacity="0.01"/>' +
+          '</linearGradient>' +
+        '</defs>' +
+        '<path d="' + areaPath + '" fill="url(#' + gradId + ')"/>' +
+        '<path d="' + linePath + '" fill="none" stroke="' + color + '" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>'
+    );
+  }
+
+  function buildVerticalPowerBarsHtml(snap) {
+    var solar = snap.solarKw !== null ? snap.solarKw : 0;
+    var grid = snap.gridKw !== null ? snap.gridKw : 0;   // + importing, - exporting
+    var bat = snap.batKw !== null ? snap.batKw : 0;      // + discharging, - charging
+    var house = snap.houseKw !== null ? snap.houseKw : 0;
+    var maxKw = Math.max(4, Math.abs(solar), Math.abs(grid), Math.abs(bat), Math.abs(house));
+
+    function fmtSignedKw(v, negDisplay) {
+      var num = negDisplay ? -Math.abs(v) : v;
+      if (Math.abs(num) < 0.05) { return '0.0 kW'; }
+      return num.toFixed(1) + ' kW';
+    }
+
+    var cols = [
+      {
+        cls: 'solar', name: 'Solar', icon: 'mdi-solar-power-variant',
+        topVal: solar.toFixed(1) + ' kW',
+        pct: Math.min(82, Math.round((Math.abs(solar) / maxKw) * 78)),
+        soc: null
+      },
+      {
+        cls: 'grid', name: 'Grid', icon: 'mdi-transmission-tower',
+        topVal: fmtSignedKw(grid, false),
+        pct: Math.min(82, Math.round((Math.abs(grid) / maxKw) * 78)),
+        soc: null
+      },
+      {
+        cls: 'battery', name: 'Battery', icon: 'mdi-battery',
+        topVal: fmtSignedKw(bat, false),
+        pct: snap.batSoc !== null ? Math.min(72, Math.round((Math.abs(bat) / maxKw) * 70)) : 0,
+        soc: snap.batSoc !== null ? (Math.round(snap.batSoc) + '%') : null
+      },
+      {
+        cls: 'home', name: 'Home', icon: 'mdi-home-lightning-bolt',
+        topVal: fmtSignedKw(house, true),
+        pct: Math.min(82, Math.round((Math.abs(house) / maxKw) * 78)),
+        soc: null
+      }
+    ];
+
+    var html = '<div class="ce-bars-pane">';
+    for (var i = 0; i < cols.length; i++) {
+      var c = cols[i];
+      html +=
+        '<div class="ce-vbar-col">' +
+          '<div class="ce-vbar-val">' + escapeHtml(c.topVal) + '</div>' +
+          '<div class="ce-vbar-track ' + c.cls + '">' +
+            (c.soc ? '<div class="ce-vbar-soc">' + escapeHtml(c.soc) + '</div>' : '') +
+            '<div class="ce-vbar-head"><i class="mdi ' + c.icon + '"></i><div class="ce-vbar-name">' + c.name + '</div></div>' +
+            (c.pct > 2 ? '<div class="ce-vbar-fill ' + c.cls + '" style="height:' + c.pct + '%;"></div>' : '') +
+          '</div>' +
+        '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function buildCockpitWeatherHtml(now, w, timeStr, fullDateStr) {
+    var attrs = w ? (w.attributes || {}) : {};
+    var cond = w ? (w.state || '').toLowerCase() : 'partlycloudy';
+    var mdi = getWeatherMdiIcon(cond);
+    var condLbl = w ? formatWeatherCondLabel(cond) : 'Weather';
+    var tempUnit = attrs.temperature_unit || '\u00B0F';
+    var curNum = attrs.temperature !== undefined ? Math.round(attrs.temperature) : null;
+    var curStr = curNum !== null ? (curNum + tempUnit) : '--';
+
+    var daily = (w && weatherForecastCache.entityId === w.entity_id) ? weatherForecastCache.daily : [];
+    var hourly = (w && weatherForecastCache.entityId === w.entity_id) ? weatherForecastCache.hourly : [];
+
+    // 6-hour strip (Now + next 5 hours)
+    var hHtml = '<div class="cw-hourly-row">';
+    hHtml +=
+      '<div class="cw-hour-item">' +
+        '<div class="cw-hour-t">Now</div>' +
+        '<div class="cw-hour-ic' + (cond === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + mdi + '"></i></div>' +
+        '<div class="cw-hour-v">' + escapeHtml(curStr) + '</div>' +
+      '</div>';
+    var hMax = Math.min(5, hourly.length);
+    for (var hi = 0; hi < hMax; hi++) {
+      var hrItem = hourly[hi];
+      var hCond = (hrItem.condition || '').toLowerCase();
+      hHtml +=
+        '<div class="cw-hour-item">' +
+          '<div class="cw-hour-t">' + escapeHtml(formatHourLabel(hrItem.datetime)) + '</div>' +
+          '<div class="cw-hour-ic' + (hCond === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + getWeatherMdiIcon(hCond) + '"></i></div>' +
+          '<div class="cw-hour-v">' + (hrItem.temperature !== undefined ? (Math.round(hrItem.temperature) + tempUnit) : '--') + '</div>' +
+        '</div>';
+    }
+    hHtml += '</div>';
+
+    // 5-day forecast with teal-to-yellow gradient bar & current temp dot on Today
+    var dHtml = '<div class="cw-daily-list">';
+    var dLim = Math.min(5, daily.length);
+    if (dLim > 0) {
+      var minAll = 999;
+      var maxAll = -999;
+      for (var di = 0; di < dLim; di++) {
+        var lo0 = daily[di].templow !== undefined ? daily[di].templow : daily[di].temperature;
+        var hi0 = daily[di].temperature;
+        if (lo0 !== undefined && lo0 < minAll) { minAll = lo0; }
+        if (hi0 !== undefined && hi0 > maxAll) { maxAll = hi0; }
+      }
+      var span = Math.max(1, maxAll - minAll);
+      var dNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      for (var dj = 0; dj < dLim; dj++) {
+        var dy = daily[dj];
+        var dt = new Date(dy.datetime);
+        var dLbl = isNaN(dt.getTime()) ? ('D' + (dj + 1)) : dNames[dt.getDay()];
+        var dCond = (dy.condition || '').toLowerCase();
+        var loV = dy.templow !== undefined ? dy.templow : dy.temperature;
+        var hiV = dy.temperature;
+        var lPct = loV !== undefined ? Math.round(((loV - minAll) / span) * 100) : 0;
+        var wPct = (loV !== undefined && hiV !== undefined) ? Math.max(14, Math.round(((hiV - loV) / span) * 100)) : 50;
+        var dotHtml = '';
+        if (dj === 0 && curNum !== null) {
+          var cPct = Math.max(lPct, Math.min(lPct + wPct, Math.round(((curNum - minAll) / span) * 100)));
+          dotHtml = '<div class="cw-d-dot" style="left:' + cPct + '%;"></div>';
+        }
+        dHtml +=
+          '<div class="cw-daily-row">' +
+            '<div class="cw-d-day">' + escapeHtml(dLbl) + '</div>' +
+            '<div class="cw-d-ic' + (dCond === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + getWeatherMdiIcon(dCond) + '"></i></div>' +
+            '<div class="cw-d-lo">' + (loV !== undefined ? (Math.round(loV) + tempUnit) : '--') + '</div>' +
+            '<div class="cw-d-track"><div class="cw-d-fill" style="left:' + lPct + '%;width:' + wPct + '%;"></div>' + dotHtml + '</div>' +
+            '<div class="cw-d-hi">' + (hiV !== undefined ? (Math.round(hiV) + tempUnit) : '--') + '</div>' +
+          '</div>';
+      }
+    } else {
+      dHtml += '<div style="color:#64748b;font-size:15px;padding:18px 0;text-align:center;">Loading forecast...</div>';
+    }
+    dHtml += '</div>';
+
+    return (
+      '<button class="cockpit-col-weather focusable" data-focus-id="home-cockpit-weather" data-jump="' + (w ? 'weather' : 'thermostats') + '">' +
+        '<div class="cw-top">' +
+          '<div class="cw-big-icon' + (cond === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + mdi + '"></i></div>' +
+          '<div class="cw-top-right">' +
+            '<div class="cw-meta-row"><span><i class="mdi mdi-thermometer" style="color:#94a3b8;margin-right:3px;"></i>' + escapeHtml(curStr) + '</span><span>' + escapeHtml(condLbl) + '</span></div>' +
+            '<div id="cw-clock" class="cw-clock">' + escapeHtml(timeStr) + '</div>' +
+            '<div class="cw-date"><i class="mdi mdi-calendar-blank"></i>' + escapeHtml(fullDateStr) + '</div>' +
+          '</div>' +
+        '</div>' +
+        hHtml +
+        dHtml +
+      '</button>'
+    );
+  }
+
+  function buildCockpitCalendarHtml(now, fullDateStr) {
+    var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    var shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var y = now.getFullYear();
+    var m = now.getMonth();
+    var todayDate = now.getDate();
+
+    var firstDay = new Date(y, m, 1).getDay();
+    var daysInMonth = new Date(y, m + 1, 0).getDate();
+    var daysInPrev = new Date(y, m, 0).getDate();
+
+    function makeKey(yr, mo, dy) {
+      var mm = mo + 1;
+      return yr + '-' + (mm < 10 ? '0' + mm : '' + mm) + '-' + (dy < 10 ? '0' + dy : '' + dy);
+    }
+
+    var byDate = calendarMonthCache.byDate || {};
+    var cells = [];
+    for (var p = firstDay - 1; p >= 0; p--) {
+      var pd = daysInPrev - p;
+      var pm = m === 0 ? 11 : m - 1;
+      var py = m === 0 ? y - 1 : y;
+      cells.push({ num: pd, other: true, today: false, dk: makeKey(py, pm, pd) });
+    }
+    for (var d = 1; d <= daysInMonth; d++) {
+      cells.push({ num: d, other: false, today: d === todayDate, dk: makeKey(y, m, d) });
+    }
+    var nextDay = 1;
+    var nm = m === 11 ? 0 : m + 1;
+    var ny = m === 11 ? y + 1 : y;
+    while (cells.length < 42) {
+      cells.push({ num: nextDay, other: true, today: false, dk: makeKey(ny, nm, nextDay) });
+      nextDay++;
+    }
+
+    var gridHtml =
+      '<div class="ccal-grid-row">' +
+        '<div class="ccal-dow">Su</div><div class="ccal-dow">Mo</div><div class="ccal-dow">Tu</div>' +
+        '<div class="ccal-dow">We</div><div class="ccal-dow">Th</div><div class="ccal-dow">Fr</div><div class="ccal-dow">Sa</div>' +
+      '</div>';
+
+    for (var r = 0; r < 6; r++) {
+      gridHtml += '<div class="ccal-grid-row">';
+      for (var c = 0; c < 7; c++) {
+        var cell = cells[r * 7 + c];
+        var evInfo = byDate[cell.dk];
+        var cls = 'ccal-cell' + (cell.other ? ' is-other' : '') + (cell.today ? ' is-today' : '') + (evInfo && evInfo.holiday && !cell.other ? ' is-holiday' : '');
+        var icoHtml = '';
+        if (evInfo) {
+          if (evInfo.birthday) { icoHtml += '<i class="mdi mdi-gift-outline ccal-ic-bday"></i>'; }
+          if (evInfo.family) { icoHtml += '<i class="mdi mdi-home-heart ccal-ic-fam"></i>'; }
+        }
+        gridHtml +=
+          '<div class="' + cls + '">' +
+            '<div class="ccal-num">' + cell.num + '</div>' +
+            (icoHtml ? '<div class="ccal-icons">' + icoHtml + '</div>' : '') +
+          '</div>';
+      }
+      gridHtml += '</div>';
+    }
+
+    var upHtml = '';
+    var up = calendarMonthCache.upcoming || [];
+    if (up.length > 0) {
+      upHtml = '<div class="ccal-upcoming">';
+      for (var u = 0; u < up.length && u < 2; u++) {
+        var uParts = up[u].dk.split('-');
+        var uLbl = shortMonths[parseInt(uParts[1], 10) - 1] + ' ' + parseInt(uParts[2], 10);
+        upHtml += '<div class="ccal-up-item"><span class="ccal-up-date">' + escapeHtml(uLbl) + '</span>' + escapeHtml(up[u].summary) + '</div>';
+      }
+      upHtml += '</div>';
+    }
+
+    return (
+      '<div class="cockpit-col-cal">' +
+        '<div>' +
+          '<div class="ccal-head"><div class="ccal-title">Calendar</div><div class="ccal-today-str">' + escapeHtml(fullDateStr) + '</div></div>' +
+          '<div class="ccal-month-lbl">' + escapeHtml(months[m] + ' ' + y) + '</div>' +
+          gridHtml +
+        '</div>' +
+        upHtml +
+      '</div>'
+    );
+  }
+
   function renderHomeTab(titleEl, subEl, actionsEl, bodyEl) {
     ensureEnergyDayStats(false);
+    ensureCalendarMonthEvents();
     cameraEntityIds = [];
 
     var now = new Date();
@@ -1956,162 +2339,176 @@
     var h12 = hr % 12;
     if (h12 === 0) { h12 = 12; }
     var timeStr = h12 + ':' + (mm < 10 ? '0' + mm : '' + mm) + ' ' + ampm;
-    var fullDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     var fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-    var dateStr = fullDays[now.getDay()] + ', ' + fullMonths[now.getMonth()] + ' ' + now.getDate();
+    var fullDateStr = fullMonths[now.getMonth()] + ' ' + now.getDate() + ', ' + now.getFullYear();
     var greet = hr < 12 ? 'Good Morning' : (hr < 18 ? 'Good Afternoon' : 'Good Evening');
 
-    // Who's Home presence pills (person.*)
-    var peopleHtml = '';
+    var w = getPrimaryWeatherEntity();
+    if (w) { ensureWeatherForecast(w.entity_id, false); }
+
+    var eSnap = getEnergySnapshot();
+    var roomClimates = getRoomClimateSummaries();
+    ensure24hSparklineStats(eSnap.cfg);
+
+    // Indoor mean temp (precise 1-decimal like 67.0°F)
+    var indoorSum = 0;
+    var indoorCnt = 0;
+    for (var rc = 0; rc < roomClimates.length; rc++) {
+      if (roomClimates[rc].temp !== null) { indoorSum += roomClimates[rc].temp; indoorCnt++; }
+    }
+    var indoorMean = indoorCnt > 0 ? (indoorSum / indoorCnt) : null;
+    var tempUnit = (w && w.attributes && w.attributes.temperature_unit) ? w.attributes.temperature_unit : '\u00B0F';
+
+    // Lights ON, Open Doors/Garages, Residents Home
+    var allLights = getLightEntities();
+    var lightsOn = 0;
+    for (var i = 0; i < allLights.length; i++) { if (allLights[i].state === 'on') { lightsOn++; } }
+
+    var allCovers = getCoverEntities();
+    var allLocks = getLockEntities();
+    var allSensors = getDoorWindowSensors();
+    var openCount = 0;
+    for (var cv = 0; cv < allCovers.length; cv++) { if (allCovers[cv].state === 'open' || allCovers[cv].state === 'opening') { openCount++; } }
+    for (var lk = 0; lk < allLocks.length; lk++) { if (allLocks[lk].state === 'unlocked') { openCount++; } }
+    for (var ds = 0; ds < allSensors.length; ds++) { if (allSensors[ds].state === 'on') { openCount++; } }
+
+    var homeResidents = 0;
+    var totalPeople = 0;
     if (client && client.states) {
       for (var pid in client.states) {
         if (!client.states.hasOwnProperty(pid) || getDomain(pid) !== 'person') { continue; }
         var pst = client.states[pid];
         if (!pst || pst.state === 'unavailable' || pst.state === 'unknown') { continue; }
-        var isH = pst.state === 'home';
-        var pLbl = isH ? 'Home' : (pst.state === 'not_home' ? 'Away' : pst.state);
-        peopleHtml += '<div class="ambient-person-pill' + (isH ? ' is-home' : '') + '"><span class="ambient-person-dot"></span>' + escapeHtml(getFriendlyName(pst)) + ' \u00B7 ' + escapeHtml(pLbl) + '</div>';
+        totalPeople++;
+        if (pst.state === 'home') { homeResidents++; }
       }
     }
 
-    // Lights ON count (for dock + optional All Lights Off pill)
-    var allLights = getLightEntities();
-    var lightsOn = 0;
-    var lightsOnIds = [];
-    for (var i = 0; i < allLights.length; i++) {
-      if (allLights[i].state === 'on') {
-        lightsOn++;
-        var lId = allLights[i].entity_id;
-        if (getDomain(lId) === 'light' || isLightNamedSwitch(lId, allLights[i])) {
-          lightsOnIds.push(lId);
-        }
-      }
-    }
-
-    // Weather + Indoor Temp center pill (clicks to Weather & Forecast)
-    var w = getPrimaryWeatherEntity();
-    var indoorAvg = getIndoorAvgTemp();
-    var weatherParts = [];
-    if (w) {
-      var wa = w.attributes || {};
-      var wMdi = getWeatherMdiIcon(w.state);
-      var wTemp = wa.temperature !== undefined ? (Math.round(wa.temperature) + (wa.temperature_unit || '\u00B0')) : '';
-      weatherParts.push('<i class="mdi mdi-' + wMdi + '"></i><span>' + escapeHtml(wTemp + ' ' + formatWeatherCondLabel(w.state)) + '</span>');
-    }
-    if (indoorAvg !== null) {
-      weatherParts.push('<i class="mdi mdi-home-thermometer" style="color:#4ade80;"></i><span>Indoor ' + indoorAvg + '\u00B0</span>');
-    }
-    var weatherBtnHtml = weatherParts.length > 0
-      ? '<button class="home-amb-weather-btn focusable" data-focus-id="home-amb-weather" data-jump="' + (w ? 'weather' : 'thermostats') + '">' + weatherParts.join('<span class="ambient-weather-sep">|</span>') + '</button>'
+    var wOutStr = w && w.attributes && w.attributes.temperature !== undefined
+      ? (formatWeatherCondLabel(w.state) + ' ' + Math.round(w.attributes.temperature) + tempUnit + ' Outdoors')
       : '';
+    var subItems = ['<span id="cockpit-sub-time">' + escapeHtml(timeStr) + '</span>'];
+    if (wOutStr) { subItems.push(escapeHtml(wOutStr)); }
+    if (totalPeople > 0) { subItems.push(homeResidents + ' Resident' + (homeResidents === 1 ? '' : 's') + ' Home'); }
 
-    // Bottom Interactive Dock (same clean Ambient cards, clickable to open full screens!)
-    var dockHtml = '';
-    var eSnap = getEnergySnapshot();
+    // 1. TOP COCKPIT BANNER
+    var bannerHtml =
+      '<div class="cockpit-banner">' +
+        '<div class="cockpit-banner-glow"></div>' +
+        '<div>' +
+          '<div class="cockpit-kicker"><span class="cockpit-kicker-dot"></span>HOME COCKPIT \u00B7 LIVE TELEMETRY</div>' +
+          '<div class="cockpit-title">' + escapeHtml(greet) + (indoorMean !== null ? (' \u00B7 ' + Math.round(indoorMean) + tempUnit + ' Inside') : '') + '</div>' +
+          '<div class="cockpit-sub">' + subItems.join(' \u00B7 ') + '</div>' +
+        '</div>' +
+        '<div class="cockpit-pills">' +
+          '<button class="cockpit-pill ' + (openCount > 0 ? 'open-alert' : 'secure-ok') + ' focusable" data-focus-id="cockpit-open" data-jump="security">' +
+            '<i class="mdi ' + (openCount > 0 ? 'mdi-door-open' : 'mdi-shield-check') + '"></i>' + (openCount > 0 ? (openCount + ' Open') : 'All Closed') +
+          '</button>' +
+          '<button class="cockpit-pill ' + (lightsOn > 0 ? 'lights-on' : '') + ' focusable" data-focus-id="cockpit-lights" data-jump="lights">' +
+            '<i class="mdi mdi-lightbulb-on"></i>' + lightsOn + ' Light' + (lightsOn === 1 ? '' : 's') +
+          '</button>' +
+          (totalPeople > 0 ? '<button class="cockpit-pill home-ppl focusable" data-focus-id="cockpit-people" data-jump="rooms"><i class="mdi mdi-account-group"></i>' + homeResidents + ' Home</button>' : '') +
+          '<button id="cockpit-ambient-btn" class="cockpit-pill focusable" data-focus-id="cockpit-ambient"><i class="mdi mdi-television-ambient-light"></i>Ambient</button>' +
+          (demoMode ? '<button id="cockpit-exit-demo" class="cockpit-pill focusable" data-focus-id="cockpit-exit-demo">Exit Demo</button>' : '') +
+        '</div>' +
+      '</div>';
+
+    // 2. FOUR 24H SPARKLINE TELEMETRY CARDS
+    var loadKw = eSnap.houseKw !== null ? eSnap.houseKw : 0;
+    var loadBadge = loadKw < 2.5 ? 'Baseload Calm' : (loadKw < 5 ? 'Moderate Load' : 'Peak Load');
+    var loadBadgeCls = loadKw < 2.5 ? '' : (loadKw < 5 ? ' warn' : ' high');
+    var loadVals = extractSeriesValues(eSnap.cfg.loadPowerId, loadKw);
+
+    var solarActive = eSnap.solarKw !== null && eSnap.solarKw >= 0.05;
+    var solarVals = extractSeriesValues(eSnap.cfg.solarPowerId, eSnap.solarKw || 0);
+
+    var batSoc = eSnap.batSoc !== null ? Math.round(eSnap.batSoc) : null;
+    var batVals = extractSeriesValues(eSnap.cfg.batterySocId, batSoc !== null ? batSoc : 0);
+
+    var firstClimId = null;
+    for (var cid in climateSensorSet) { if (climateSensorSet.hasOwnProperty(cid)) { firstClimId = cid; break; } }
+    var tempVals = extractSeriesValues(firstClimId, indoorMean !== null ? indoorMean : 70);
+    var climBand = (indoorMean !== null && indoorMean >= 65 && indoorMean <= 75) ? 'Optimal Band' : (indoorMean !== null && indoorMean < 65 ? 'Cool' : 'Warm');
+    var climBandCls = climBand === 'Optimal Band' ? '' : ' warn';
+    var climSub = (indoorCnt > 0 ? (indoorCnt + '-zone mean') : 'Indoor climate') +
+      (eSnap.hasWater ? (' \u00B7 Water ' + formatUtilityAmount(eSnap.waterVal, eSnap.waterUnit) + ' today') : '');
+
+    var kpiRowHtml =
+      '<div class="cockpit-kpi-row">' +
+        // KPI 1: Live House Load (24h)
+        '<button class="cockpit-kpi-card focusable" data-focus-id="ckpi-load" data-jump="energy">' +
+          '<div>' +
+            '<div class="cockpit-kpi-label">Live House Load (24h)</div>' +
+            '<div class="cockpit-kpi-val">' + escapeHtml(eSnap.hasEnergy ? formatPower(eSnap.houseKw) : (lightsOn + ' Lights On')) + '</div>' +
+            '<div class="cockpit-kpi-badge' + loadBadgeCls + '">' + escapeHtml(eSnap.hasEnergy ? loadBadge : 'Live Status') + '</div>' +
+            '<div class="cockpit-kpi-sub">' + escapeHtml(batSoc !== null ? ('Battery ' + batSoc + '%') : (eSnap.houseKwh !== null ? ('Today ' + formatKwh(eSnap.houseKwh)) : (allLights.length + ' total lights'))) + '</div>' +
+          '</div>' +
+          '<div class="cockpit-spark-wrap">' + buildSparklineSvg(loadVals, '#38bdf8', 'spLoad', true) + '</div>' +
+        '</button>' +
+
+        // KPI 2: Solar Generation (24h)
+        '<button class="cockpit-kpi-card focusable" data-focus-id="ckpi-solar" data-jump="energy">' +
+          '<div>' +
+            '<div class="cockpit-kpi-label">Solar Generation (24h)</div>' +
+            '<div class="cockpit-kpi-val">' + escapeHtml(eSnap.solarKwh !== null ? formatKwh(eSnap.solarKwh) : formatPower(eSnap.solarKw)) + '</div>' +
+            '<div class="cockpit-kpi-badge solar">' + (solarActive ? ('\u2600 ' + escapeHtml(formatPower(eSnap.solarKw)) + ' live') : 'Standby') + '</div>' +
+            '<div class="cockpit-kpi-sub">' + escapeHtml(eSnap.forecastTomorrow !== null ? ('Tomorrow forecast ' + formatKwh(eSnap.forecastTomorrow)) : (eSnap.selfPoweredPct !== null ? (eSnap.selfPoweredPct + '% self-powered today') : 'Daily solar production')) + '</div>' +
+          '</div>' +
+          '<div class="cockpit-spark-wrap">' + buildSparklineSvg(solarVals, '#a3e635', 'spSolar', true) + '</div>' +
+        '</button>' +
+
+        // KPI 3: Home Battery (24h)
+        '<button class="cockpit-kpi-card focusable" data-focus-id="ckpi-bat" data-jump="energy">' +
+          '<div>' +
+            '<div class="cockpit-kpi-label">Home Battery (24h)</div>' +
+            '<div class="cockpit-kpi-val">' + escapeHtml(batSoc !== null ? (batSoc + '%') : (eSnap.gridKw !== null ? formatPower(eSnap.gridKw) : '--')) + '</div>' +
+            '<div class="cockpit-kpi-badge">' + escapeHtml(batSoc !== null ? (eSnap.batKw !== null && eSnap.batKw < -0.02 ? ('Charging ' + formatPower(-eSnap.batKw)) : (eSnap.batKw !== null && eSnap.batKw > 0.02 ? ('Discharging ' + formatPower(eSnap.batKw)) : (batSoc + '%'))) : 'Grid') + '</div>' +
+            '<div class="cockpit-kpi-sub">' + escapeHtml(eSnap.batReserve !== null ? ('Backup reserve ' + Math.round(eSnap.batReserve) + '% \u00B7 TOU buffer') : 'Backup storage &amp; TOU buffer') + '</div>' +
+          '</div>' +
+          '<div class="cockpit-spark-wrap">' + buildSparklineSvg(batVals, '#10b981', 'spBat', true) + '</div>' +
+        '</button>' +
+
+        // KPI 4: Indoor Climate (24h)
+        '<button class="cockpit-kpi-card focusable" data-focus-id="ckpi-climate" data-jump="thermostats">' +
+          '<div>' +
+            '<div class="cockpit-kpi-label">Indoor Climate (24h)</div>' +
+            '<div class="cockpit-kpi-val">' + escapeHtml(indoorMean !== null ? (indoorMean.toFixed(1) + tempUnit) : '--') + '</div>' +
+            '<div class="cockpit-kpi-badge' + climBandCls + '">' + escapeHtml(climBand) + '</div>' +
+            '<div class="cockpit-kpi-sub">' + escapeHtml(climSub) + '</div>' +
+          '</div>' +
+          '<div class="cockpit-spark-wrap">' + buildSparklineSvg(tempVals, '#06b6d4', 'spClim', false) + '</div>' +
+        '</button>' +
+      '</div>';
+
+    // 3. BOTTOM 3-COLUMN BENTO ROW: Weather/Clock | Energy Distribution + 4 Vertical Bars | Monthly Calendar
+    var centerColHtml = '';
     if (eSnap.hasEnergy) {
-      if (eSnap.solarKw !== null) {
-        dockHtml +=
-          '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-solar" data-jump="energy">' +
-            '<div class="ambient-dock-icon solar"><i class="mdi mdi-solar-power-variant"></i></div>' +
-            '<div><div class="ambient-dock-label">Solar</div><div class="ambient-dock-val">' + escapeHtml(formatPower(eSnap.solarKw)) + '</div>' +
-            (eSnap.solarKwh !== null ? '<div class="ambient-dock-sub">Today ' + escapeHtml(formatKwh(eSnap.solarKwh)) + '</div>' : '') + '</div>' +
-          '</button>';
-      }
-      if (eSnap.batSoc !== null) {
-        dockHtml +=
-          '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-bat" data-jump="energy">' +
-            '<div class="ambient-dock-icon battery"><i class="mdi mdi-battery-charging-80"></i></div>' +
-            '<div><div class="ambient-dock-label">Battery</div><div class="ambient-dock-val">' + Math.round(eSnap.batSoc) + '%</div>' +
-            '<div class="ambient-dock-sub">' + escapeHtml(eSnap.batKw !== null && eSnap.batKw < -0.02 ? 'Charging' : (eSnap.batKw !== null && eSnap.batKw > 0.02 ? 'Discharging' : 'Standby')) + '</div></div>' +
-          '</button>';
-      }
-      if (eSnap.houseKw !== null) {
-        dockHtml +=
-          '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-house" data-jump="energy">' +
-            '<div class="ambient-dock-icon house"><i class="mdi mdi-home-lightning-bolt"></i></div>' +
-            '<div><div class="ambient-dock-label">House Load</div><div class="ambient-dock-val">' + escapeHtml(formatPower(eSnap.houseKw)) + '</div>' +
-            (eSnap.houseKwh !== null ? '<div class="ambient-dock-sub">Today ' + escapeHtml(formatKwh(eSnap.houseKwh)) + '</div>' : '') + '</div>' +
-          '</button>';
-      }
-    } else {
-      var allClim = getClimateEntities();
-      if (allClim.length > 0) {
-        var cTmp = allClim[0].attributes && allClim[0].attributes.current_temperature !== undefined ? (Math.round(allClim[0].attributes.current_temperature) + '\u00B0') : '--';
-        dockHtml +=
-          '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-clim" data-jump="thermostats">' +
-            '<div class="ambient-dock-icon"><i class="mdi mdi-thermometer"></i></div>' +
-            '<div><div class="ambient-dock-label">Climate</div><div class="ambient-dock-val">' + escapeHtml(cTmp) + '</div><div class="ambient-dock-sub">' + allClim.length + ' zones</div></div>' +
-          '</button>';
-      }
-    }
-
-    dockHtml +=
-      '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-lights" data-jump="lights">' +
-        '<div class="ambient-dock-icon solar"><i class="mdi mdi-lightbulb-on"></i></div>' +
-        '<div><div class="ambient-dock-label">Lights</div><div class="ambient-dock-val">' + lightsOn + ' On</div><div class="ambient-dock-sub">' + allLights.length + ' total</div></div>' +
-      '</button>';
-
-    var allCovers = getCoverEntities();
-    var openDoors = 0;
-    for (var ci = 0; ci < allCovers.length; ci++) {
-      if (allCovers[ci].state === 'open' || allCovers[ci].state === 'opening') { openDoors++; }
-    }
-    if (openDoors > 0) {
-      dockHtml +=
-        '<button class="home-amb-dock-btn alert focusable" data-focus-id="home-dock-sec" data-jump="security">' +
-          '<div class="ambient-dock-icon alert"><i class="mdi mdi-garage-alert"></i></div>' +
-          '<div><div class="ambient-dock-label">Alert</div><div class="ambient-dock-val">' + openDoors + ' Open</div><div class="ambient-dock-sub">Garage / Cover</div></div>' +
-        '</button>';
-    } else if (notificationsList.length > 0 && !demoMode) {
-      dockHtml +=
-        '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-notif" data-jump="notifications">' +
-          '<div class="ambient-dock-icon alert"><i class="mdi mdi-bell-ring"></i></div>' +
-          '<div><div class="ambient-dock-label">Alerts</div><div class="ambient-dock-val">' + notificationsList.length + ' New</div><div class="ambient-dock-sub">Tap to view</div></div>' +
+      centerColHtml =
+        '<button class="cockpit-col-energy focusable" data-focus-id="home-cockpit-energy" data-jump="energy">' +
+          '<div class="ce-flow-pane">' + buildEnergyFlowSvg(eSnap, 'today') + '</div>' +
+          buildVerticalPowerBarsHtml(eSnap) +
         '</button>';
     } else {
-      var nextEv = getNextCalendarSummary();
-      if (nextEv) {
-        dockHtml +=
-          '<button class="home-amb-dock-btn focusable" data-focus-id="home-dock-cal" data-jump="rooms">' +
-            '<div class="ambient-dock-icon"><i class="mdi mdi-calendar-clock"></i></div>' +
-            '<div><div class="ambient-dock-label">Up Next</div><div class="ambient-dock-val" style="font-size:19px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(nextEv.title) + '</div><div class="ambient-dock-sub">' + escapeHtml(nextEv.calendar) + '</div></div>' +
-          '</button>';
-      }
+      centerColHtml =
+        '<button class="cockpit-col-energy focusable" data-focus-id="home-cockpit-energy" data-jump="rooms" style="flex-direction:column;justify-content:center;">' +
+          '<div style="font-size:20px;font-weight:700;margin-bottom:14px;">Room Climate &amp; Devices</div>' +
+          buildRoomClimateStripHtml(roomClimates) +
+        '</button>';
     }
 
-    var topRightHtml = peopleHtml;
-    if (lightsOnIds.length > 0) {
-      topRightHtml += '<button id="home-lights-off" class="home-amb-action-pill danger focusable" data-focus-id="home-all-off"><i class="mdi mdi-lightbulb-off-outline"></i>All Off (' + lightsOnIds.length + ')</button>';
-    }
-    topRightHtml += '<button id="home-fullscreen-amb" class="home-amb-action-pill focusable" data-focus-id="home-fullscreen"><i class="mdi mdi-fullscreen"></i>Fullscreen</button>';
-    if (demoMode) {
-      topRightHtml += '<button id="home-amb-exit-demo" class="home-amb-action-pill focusable" data-focus-id="home-amb-exit-demo">Exit Demo</button>';
-    }
+    var mainRowHtml =
+      '<div class="cockpit-main-row">' +
+        buildCockpitWeatherHtml(now, w, timeStr, fullDateStr) +
+        centerColHtml +
+        buildCockpitCalendarHtml(now, fullDateStr) +
+      '</div>';
 
-    bodyEl.innerHTML =
-      '<div class="home-amb-top">' +
-        '<div class="home-amb-greet">' + escapeHtml(greet) + '</div>' +
-        '<div class="home-amb-top-right">' + topRightHtml + '</div>' +
-      '</div>' +
-      '<div class="home-amb-center">' +
-        '<div id="home-amb-clock" class="home-amb-clock">' + escapeHtml(timeStr) + '</div>' +
-        '<div id="home-amb-date" class="home-amb-date">' + escapeHtml(dateStr) + '</div>' +
-        weatherBtnHtml +
-      '</div>' +
-      '<div class="home-amb-dock">' + dockHtml + '</div>';
-
+    bodyEl.innerHTML = bannerHtml + kpiRowHtml + mainRowHtml;
     bodyEl.className = 'content-body';
 
-    var offBtn = document.getElementById('home-lights-off');
-    if (offBtn) {
-      offBtn.onclick = function () {
-        client.callService('homeassistant', 'turn_off', { entity_id: lightsOnIds });
-        showToast('Turning off ' + lightsOnIds.length + ' light(s)');
-      };
-    }
-    var fsBtn = document.getElementById('home-fullscreen-amb');
-    if (fsBtn) { fsBtn.onclick = function () { openAmbientMode(); }; }
-    var exBtn = document.getElementById('home-amb-exit-demo');
+    var ambBtn = document.getElementById('cockpit-ambient-btn');
+    if (ambBtn) { ambBtn.onclick = function () { openAmbientMode(); }; }
+    var exBtn = document.getElementById('cockpit-exit-demo');
     if (exBtn) { exBtn.onclick = function () { exitDemoMode(); }; }
 
     var jumpBtns = bodyEl.querySelectorAll('[data-jump]');
@@ -2692,7 +3089,7 @@
           hourly: data.hourly || [],
           fetchedAt: new Date().getTime()
         };
-        if (activeTab === 'weather') { renderCurrentTab(true); }
+        if (activeTab === 'weather' || activeTab === 'home') { renderCurrentTab(true); }
         if (ambientActive) { renderAmbientMode(); }
       }
     });
@@ -3445,8 +3842,8 @@
     });
   }
 
-  function buildEnergyFlowSvg(snap) {
-    var isToday = (energyFlowMode === 'today');
+  function buildEnergyFlowSvg(snap, forcedMode) {
+    var isToday = (forcedMode ? forcedMode === 'today' : energyFlowMode === 'today');
     var thresh = isToday ? 0.05 : 0.02;
 
     var solar, gridIn, gridOut, batIn, batOut, house;
@@ -3548,8 +3945,9 @@
       ? '<text x="568" y="182" text-anchor="start" fill="#94a3b8" font-size="13" font-weight="600">Home</text>'
       : '<text x="512" y="246" text-anchor="middle" fill="#94a3b8" font-size="13" font-weight="600">Home</text>';
 
+    var svgVb = snap.hasGas ? '34 0 584 358' : '34 0 538 358';
     return (
-      '<svg viewBox="0 0 624 358" width="100%" height="328" style="max-width:624px;">' +
+      '<svg viewBox="' + svgVb + '" width="100%" height="' + (forcedMode ? '100%' : '328') + '" style="max-width:624px;max-height:460px;">' +
         // Electric flow curves + animated dots
         drawFlowPath(pSolarGrid, solarToGrid >= thresh, '#818cf8', '2.7s') +
         drawFlowPath(pSolarBat, solarToBat >= thresh, '#34d399', '2.5s') +

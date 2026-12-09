@@ -628,6 +628,47 @@
     });
   };
 
+  HAClient.prototype.get24hStats = function (statIds, callback) {
+    if (!statIds || !statIds.length) {
+      if (callback) { callback(null, {}); }
+      return;
+    }
+    var start24 = new Date(new Date().getTime() - 24 * 3600000);
+    this.sendCommand({
+      type: 'recorder/statistics_during_period',
+      start_time: start24.toISOString(),
+      statistic_ids: statIds,
+      period: 'hour',
+      types: ['mean', 'state']
+    }, function (err, result) {
+      if (callback) {
+        callback(err, (!err && result) ? result : {});
+      }
+    });
+  };
+
+  HAClient.prototype.getCalendarEvents = function (calendarIds, startIso, endIso, callback) {
+    if (!calendarIds || !calendarIds.length) {
+      if (callback) { callback(null, {}); }
+      return;
+    }
+    this.sendCommand({
+      type: 'call_service',
+      domain: 'calendar',
+      service: 'get_events',
+      service_data: {
+        start_date_time: startIso,
+        end_date_time: endIso
+      },
+      target: { entity_id: calendarIds },
+      return_response: true
+    }, function (err, res) {
+      if (callback) {
+        callback(err, (!err && res && res.response) ? res.response : {});
+      }
+    });
+  };
+
   HAClient.prototype.getWeatherForecasts = function (entityId, callback) {
     if (!entityId) {
       if (callback) { callback(null, { daily: [], hourly: [] }); }

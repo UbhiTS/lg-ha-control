@@ -168,6 +168,9 @@
     this._addEntity('sensor.demo_garage_temp', '66', { friendly_name: 'Garage Temperature', device_class: 'temperature', unit_of_measurement: '\u00B0F' }, 'garage');
     this._addEntity('person.demo_alex', 'home', { friendly_name: 'Alex' }, null);
     this._addEntity('person.demo_sam', 'home', { friendly_name: 'Sam' }, null);
+    this._addEntity('calendar.demo_family', 'off', { friendly_name: 'Family' }, null);
+    this._addEntity('calendar.demo_birthdays', 'off', { friendly_name: 'Birthdays' }, null);
+    this._addEntity('calendar.demo_holidays', 'off', { friendly_name: 'Holidays' }, null);
 
     // Lights
     this._addEntity('light.demo_living_room', 'on', {
@@ -424,6 +427,55 @@
       });
     }
     if (cb) { cb(null, { daily: daily, hourly: hourly }); }
+  };
+
+  DemoHAClient.prototype.get24hStats = function (statIds, cb) {
+    var loadSeries = [1.8, 1.4, 1.1, 0.9, 0.9, 1.0, 1.2, 1.6, 2.2, 2.5, 2.1, 1.9, 2.3, 2.6, 2.4, 2.0, 1.8, 2.2, 2.9, 3.1, 2.7, 2.5, 2.35];
+    var solarSeries = [0, 0, 0, 0, 0, 0, 0.1, 0.6, 1.8, 3.2, 4.4, 5.1, 5.4, 5.2, 4.8, 4.1, 2.9, 1.4, 0.3, 0, 0, 0, 4.62];
+    var batSeries = [92, 86, 80, 74, 69, 64, 60, 58, 62, 70, 82, 94, 100, 100, 100, 98, 95, 92, 88, 86, 86, 86, 86];
+    var tempSeries = [68, 68, 67.5, 67.5, 67, 67, 67.5, 68, 68.5, 69, 69.5, 70, 70, 70, 69.5, 69.5, 69, 69, 69, 69, 69, 69, 69];
+    function toPts(arr) {
+      var out = [];
+      for (var i = 0; i < arr.length; i++) { out.push({ mean: arr[i], state: arr[i] }); }
+      return out;
+    }
+    var res = {
+      'sensor.demo_energy_load_power': toPts(loadSeries),
+      'sensor.demo_energy_solar_power': toPts(solarSeries),
+      'sensor.demo_energy_battery_charge': toPts(batSeries),
+      'sensor.demo_kitchen_temp': toPts(tempSeries)
+    };
+    if (cb) { cb(null, res); }
+  };
+
+  DemoHAClient.prototype.getCalendarEvents = function (calendarIds, startIso, endIso, cb) {
+    var now = new Date();
+    var y = now.getFullYear();
+    var m = now.getMonth() + 1;
+    var mm = m < 10 ? ('0' + m) : ('' + m);
+    var d1 = Math.min(28, now.getDate() + 2);
+    var d2 = Math.min(28, now.getDate() + 6);
+    var d3 = Math.min(28, now.getDate() + 12);
+    function pad(n) { return n < 10 ? ('0' + n) : ('' + n); }
+    var res = {
+      'calendar.demo_family': {
+        events: [
+          { start: y + '-' + mm + '-' + pad(d1) + 'T18:00:00', summary: 'Family Dinner' }
+        ]
+      },
+      'calendar.demo_birthdays': {
+        events: [
+          { start: y + '-' + mm + '-' + pad(d2), summary: 'Sam\u2019s Birthday' }
+        ]
+      },
+      'calendar.demo_holidays': {
+        events: [
+          { start: y + '-' + mm + '-' + pad(d3), summary: 'Holiday Eve' },
+          { start: y + '-' + mm + '-25', summary: 'Christmas Day' }
+        ]
+      }
+    };
+    if (cb) { cb(null, res); }
   };
 
   DemoHAClient.prototype.getCameraStreamUrl = function (entityId, cb) {

@@ -4208,6 +4208,729 @@ button, input {
   box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.42), 0 12px 26px rgba(24, 188, 242, 0.34);
 }
 
+/* ==================== HOME COCKPIT DASHBOARD (v2.0.0) ==================== */
+.main.is-home-cockpit {
+  padding: 20px 30px 22px 30px;
+}
+
+.main.is-home-cockpit .main-header {
+  display: none;
+}
+
+.main.is-home-cockpit .content-scroll {
+  overflow: hidden;
+  display: -webkit-flex;
+  display: flex;
+}
+
+.main.is-home-cockpit .content-body {
+  width: 100%;
+  height: 100%;
+  padding-bottom: 0;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+}
+
+/* 1. Top Cockpit Banner */
+.cockpit-banner {
+  position: relative;
+  border-radius: 18px;
+  padding: 16px 24px 15px 24px;
+  margin-bottom: 14px;
+  background: -webkit-linear-gradient(125deg, rgba(16, 26, 46, 0.96) 0%, rgba(12, 24, 34, 0.96) 55%, rgba(22, 32, 28, 0.95) 100%);
+  background: linear-gradient(125deg, rgba(16, 26, 46, 0.96) 0%, rgba(12, 24, 34, 0.96) 55%, rgba(22, 32, 28, 0.95) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.cockpit-banner-glow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: -webkit-linear-gradient(left, #38bdf8 0%, #2dd4bf 52%, #a3e635 100%);
+  background: linear-gradient(90deg, #38bdf8 0%, #2dd4bf 52%, #a3e635 100%);
+}
+
+.cockpit-kicker {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+
+.cockpit-kicker-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
+  margin-right: 8px;
+}
+
+.cockpit-title {
+  font-size: 32px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.15;
+  margin-top: 3px;
+}
+
+.cockpit-sub {
+  font-size: 15px;
+  color: #94a3b8;
+  margin-top: 3px;
+}
+
+.cockpit-pills {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.cockpit-pill {
+  padding: 8px 15px;
+  margin-left: 10px;
+  border-radius: 20px;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  background-color: rgba(255, 255, 255, 0.05);
+  color: #e2e8f0;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.cockpit-pill .mdi {
+  font-size: 18px;
+  margin-right: 7px;
+}
+
+.cockpit-pill.open-alert {
+  background-color: rgba(190, 24, 93, 0.20);
+  border-color: rgba(244, 114, 182, 0.45);
+  color: #fda4af;
+}
+
+.cockpit-pill.secure-ok {
+  background-color: rgba(22, 163, 74, 0.16);
+  border-color: rgba(74, 222, 128, 0.36);
+  color: #86efac;
+}
+
+.cockpit-pill.lights-on {
+  background-color: rgba(163, 230, 53, 0.15);
+  border-color: rgba(163, 230, 53, 0.40);
+  color: #d9f99d;
+}
+
+.cockpit-pill.home-ppl {
+  background-color: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.36);
+  color: #bae6fd;
+}
+
+.cockpit-pill.focused {
+  background-color: #0284c7;
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(24, 188, 242, 0.40);
+}
+
+/* 2. Four 24h Telemetry Sparkline Cards */
+.cockpit-kpi-row {
+  display: -webkit-flex;
+  display: flex;
+  margin: 0 -7px 14px -7px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.cockpit-kpi-card {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 0 7px;
+  padding: 15px 18px 10px 18px;
+  border-radius: 18px;
+  background: -webkit-linear-gradient(160deg, rgba(16, 22, 36, 0.94) 0%, rgba(10, 15, 26, 0.98) 100%);
+  background: linear-gradient(160deg, rgba(16, 22, 36, 0.94) 0%, rgba(10, 15, 26, 0.98) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  text-align: left;
+  cursor: pointer;
+  color: #f8fafc;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.cockpit-kpi-card.focused {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.42), 0 12px 24px rgba(24, 188, 242, 0.30);
+}
+
+.cockpit-kpi-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: #94a3b8;
+}
+
+.cockpit-kpi-val {
+  font-size: 32px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.15;
+  margin-top: 2px;
+}
+
+.cockpit-kpi-badge {
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 3px 11px;
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 700;
+  margin-top: 7px;
+  background-color: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  color: #4ade80;
+}
+
+.cockpit-kpi-badge.solar {
+  background-color: rgba(163, 230, 53, 0.16);
+  border-color: rgba(163, 230, 53, 0.40);
+  color: #bef264;
+}
+
+.cockpit-kpi-badge.warn {
+  background-color: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+
+.cockpit-kpi-badge.high {
+  background-color: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fda4af;
+}
+
+.cockpit-kpi-sub {
+  font-size: 13px;
+  color: #94a3b8;
+  margin-top: 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cockpit-spark-wrap {
+  width: 100%;
+  height: 52px;
+  margin-top: 8px;
+}
+
+/* 3. Bottom 3-Column Bento Cockpit Row */
+.cockpit-main-row {
+  -webkit-flex: 1;
+  flex: 1;
+  display: -webkit-flex;
+  display: flex;
+  margin: 0 -7px;
+  min-height: 0;
+}
+
+.cockpit-col-weather {
+  -webkit-flex: 1.00;
+  flex: 1.00;
+  margin: 0 7px;
+  padding: 20px 22px;
+  border-radius: 20px;
+  background: -webkit-linear-gradient(160deg, rgba(16, 22, 36, 0.94) 0%, rgba(10, 15, 26, 0.98) 100%);
+  background: linear-gradient(160deg, rgba(16, 22, 36, 0.94) 0%, rgba(10, 15, 26, 0.98) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  text-align: left;
+  color: #f8fafc;
+  cursor: pointer;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.cockpit-col-weather.focused,
+.cockpit-col-energy.focused {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.42), 0 12px 26px rgba(24, 188, 242, 0.30);
+}
+
+.cw-top {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cw-big-icon {
+  font-size: 92px;
+  line-height: 1;
+  color: #38bdf8;
+  margin-right: 12px;
+}
+
+.cw-big-icon.sunny {
+  color: #f59e0b;
+}
+
+.cw-top-right {
+  -webkit-flex: 1;
+  flex: 1;
+  text-align: right;
+}
+
+.cw-meta-row {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  font-size: 18px;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin-bottom: 2px;
+}
+
+.cw-clock {
+  font-size: 56px;
+  font-weight: 300;
+  color: #ffffff;
+  line-height: 1.05;
+  letter-spacing: 1px;
+}
+
+.cw-date {
+  font-size: 16px;
+  color: #cbd5e1;
+  margin-top: 4px;
+}
+
+.cw-date .mdi {
+  margin-right: 6px;
+  color: #94a3b8;
+}
+
+.cw-hourly-row {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  padding: 14px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cw-hour-item {
+  -webkit-flex: 1;
+  flex: 1;
+  text-align: center;
+}
+
+.cw-hour-t {
+  font-size: 13px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.cw-hour-ic {
+  font-size: 28px;
+  color: #7dd3fc;
+  margin: 6px 0 4px 0;
+}
+
+.cw-hour-ic.sunny {
+  color: #f59e0b;
+}
+
+.cw-hour-v {
+  font-size: 17px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.cw-daily-list {
+  padding-top: 8px;
+}
+
+.cw-daily-row {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 9px 0;
+}
+
+.cw-d-day {
+  width: 48px;
+  font-size: 17px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.cw-d-ic {
+  width: 34px;
+  font-size: 22px;
+  color: #38bdf8;
+  text-align: center;
+}
+
+.cw-d-ic.sunny { color: #f59e0b; }
+
+.cw-d-lo {
+  width: 46px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #cbd5e1;
+  text-align: right;
+  margin-right: 10px;
+}
+
+.cw-d-track {
+  -webkit-flex: 1;
+  flex: 1;
+  height: 12px;
+  border-radius: 6px;
+  background-color: rgba(255, 255, 255, 0.08);
+  position: relative;
+}
+
+.cw-d-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 6px;
+  background: -webkit-linear-gradient(left, #7dd3fc 0%, #86efac 55%, #fde047 100%);
+  background: linear-gradient(90deg, #7dd3fc 0%, #86efac 55%, #fde047 100%);
+}
+
+.cw-d-dot {
+  position: absolute;
+  top: -4px;
+  width: 20px;
+  height: 20px;
+  margin-left: -10px;
+  border-radius: 50%;
+  background-color: #0b1120;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.cw-d-hi {
+  width: 46px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+  margin-left: 10px;
+}
+
+/* Center Column: Energy Distribution + 4 Vertical Power Bars */
+.cockpit-col-energy {
+  -webkit-flex: 1.62;
+  flex: 1.62;
+  margin: 0 7px;
+  padding: 18px 18px;
+  border-radius: 20px;
+  background: -webkit-linear-gradient(160deg, rgba(16, 22, 36, 0.94) 0%, rgba(10, 15, 26, 0.98) 100%);
+  background: linear-gradient(160deg, rgba(16, 22, 36, 0.94) 0%, rgba(10, 15, 26, 0.98) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: stretch;
+  align-items: stretch;
+  cursor: pointer;
+  text-align: left;
+  color: #f8fafc;
+}
+
+.ce-flow-pane {
+  -webkit-flex: 1.56;
+  flex: 1.56;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: center;
+  justify-content: center;
+  padding-right: 10px;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ce-bars-pane {
+  -webkit-flex: 0.94;
+  flex: 0.94;
+  padding-left: 12px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: stretch;
+  align-items: stretch;
+}
+
+.ce-vbar-col {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 0 4px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.ce-vbar-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: #e2e8f0;
+  margin-bottom: 8px;
+  white-space: nowrap;
+}
+
+.ce-vbar-track {
+  -webkit-flex: 1;
+  flex: 1;
+  width: 100%;
+  border-radius: 12px;
+  position: relative;
+  overflow: hidden;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-align-items: center;
+  align-items: center;
+  padding-top: 16px;
+}
+
+.ce-vbar-track.solar { background-color: rgba(120, 88, 22, 0.28); }
+.ce-vbar-track.grid { background-color: rgba(14, 74, 118, 0.34); }
+.ce-vbar-track.battery { background-color: rgba(12, 84, 66, 0.36); }
+.ce-vbar-track.home { background-color: rgba(112, 24, 48, 0.34); }
+
+.ce-vbar-soc {
+  position: absolute;
+  top: 6px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background-color: rgba(16, 185, 129, 0.24);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #6ee7b7;
+  font-size: 11px;
+  font-weight: 700;
+  z-index: 3;
+}
+
+.ce-vbar-head {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  margin-top: 16px;
+}
+
+.ce-vbar-head .mdi {
+  font-size: 24px;
+  color: #ffffff;
+  display: block;
+}
+
+.ce-vbar-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-top: 4px;
+}
+
+.ce-vbar-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 8px 8px 12px 12px;
+  z-index: 1;
+}
+
+.ce-vbar-fill.solar { background: -webkit-linear-gradient(bottom, #d97706 0%, #fbbf24 100%); background: linear-gradient(0deg, #d97706 0%, #fbbf24 100%); }
+.ce-vbar-fill.grid { background: -webkit-linear-gradient(bottom, #0284c7 0%, #38bdf8 100%); background: linear-gradient(0deg, #0284c7 0%, #38bdf8 100%); }
+.ce-vbar-fill.battery { background: -webkit-linear-gradient(bottom, #059669 0%, #34d399 100%); background: linear-gradient(0deg, #059669 0%, #34d399 100%); }
+.ce-vbar-fill.home { background: -webkit-linear-gradient(bottom, #e11d48 0%, #fb7185 100%); background: linear-gradient(0deg, #e11d48 0%, #fb7185 100%); }
+
+/* Right Column: Monthly Calendar Card */
+.cockpit-col-cal {
+  -webkit-flex: 0.84;
+  flex: 0.84;
+  margin: 0 7px;
+  padding: 20px 20px 16px 20px;
+  border-radius: 20px;
+  background: -webkit-linear-gradient(160deg, rgba(16, 22, 36, 0.94) 0%, rgba(10, 15, 26, 0.98) 100%);
+  background: linear-gradient(160deg, rgba(16, 22, 36, 0.94) 0%, rgba(10, 15, 26, 0.98) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.ccal-head {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: baseline;
+  align-items: baseline;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.ccal-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.ccal-today-str {
+  font-size: 17px;
+  font-weight: 500;
+  color: #94a3b8;
+}
+
+.ccal-month-lbl {
+  font-size: 17px;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin-bottom: 10px;
+}
+
+.ccal-grid-row {
+  display: -webkit-flex;
+  display: flex;
+  width: 100%;
+}
+
+.ccal-dow {
+  -webkit-flex: 1;
+  flex: 1;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #e2e8f0;
+  padding-bottom: 8px;
+}
+
+.ccal-cell {
+  -webkit-flex: 1;
+  flex: 1;
+  height: 54px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: flex-start;
+  justify-content: flex-start;
+  padding-top: 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+
+.ccal-cell.is-today {
+  border-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.ccal-num {
+  font-size: 16px;
+  font-weight: 600;
+  color: #e2e8f0;
+  line-height: 1.1;
+}
+
+.ccal-cell.is-other .ccal-num {
+  color: #475569;
+}
+
+.ccal-cell.is-holiday .ccal-num {
+  color: #818cf8;
+  font-weight: 700;
+}
+
+.ccal-icons {
+  margin-top: 2px;
+  font-size: 16px;
+  line-height: 1;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.ccal-ic-bday { color: #f43f5e; }
+.ccal-ic-fam { color: #22d3ee; }
+.ccal-ic-hol { color: #818cf8; font-size: 10px; }
+
+.ccal-upcoming {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ccal-up-item {
+  font-size: 13px;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 4px;
+}
+
+.ccal-up-item:last-child {
+  margin-bottom: 0;
+}
+
+.ccal-up-date {
+  color: #38bdf8;
+  font-weight: 700;
+  margin-right: 6px;
+}
+
 .home-quiet-card {
   padding: 46px 40px;
   border-radius: 24px;
