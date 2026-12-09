@@ -7,6 +7,7 @@ const files = [
   'js/polyfills.js',
   'js/webos-auth.js',
   'js/ha-client.js',
+  'js/demo-client.js',
   'js/nav.js',
   'js/app.js',
   '../service/ha_auth_service.js'

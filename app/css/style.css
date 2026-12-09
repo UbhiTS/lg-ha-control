@@ -2476,3 +2476,45 @@ button, input {
   margin-bottom: 16px;
 }
 
+
+
+/* ==================== OFFLINE BANNER & EXIT MODAL (LG QA) ==================== */
+.offline-banner {
+  background-color: rgba(220, 38, 38, 0.24);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
+  border-radius: 14px;
+  padding: 12px 20px;
+  margin-bottom: 14px;
+  font-size: 18px;
+  font-weight: 600;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.offline-banner .mdi {
+  font-size: 24px;
+  margin-right: 12px;
+  color: #fb7185;
+}
+
+.exit-modal-box {
+  max-width: 580px;
+}
+
+.exit-modal-actions {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-justify-content: flex-end;
+  justify-content: flex-end;
+  margin-top: 28px;
+}
+
+.exit-modal-actions .btn {
+  min-width: 140px;
+  margin-left: 14px;
+}

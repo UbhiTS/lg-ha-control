@@ -53,6 +53,8 @@
 
   var showConnectWizard = false;
   var showAdvancedToken = false;
+  var demoMode = false;
+  var exitModalOpen = false;
   var discoveredServers = [];
   var discoverBusy = false;
   var pairingPollTimer = null;
@@ -1079,15 +1081,16 @@
     filterEl.innerHTML = '';
     filterEl.className = 'filter-bar hidden';
 
-    if (!config.haToken && !config.refreshToken && activeTab !== 'settings') {
+    if (!demoMode && !config.haToken && !config.refreshToken && activeTab !== 'settings') {
       titleEl.textContent = 'Connect to Home Assistant';
-      subEl.textContent = 'Sign in with a QR code on your phone or your Home Assistant username & password.';
+      subEl.textContent = 'Sign in with a QR code on your phone, your Home Assistant account, or try Demo Mode.';
       bodyEl.innerHTML =
         '<div class="empty-state">' +
           '<div class="empty-state-title">Not Signed In Yet</div>' +
           '<div class="empty-state-desc">Open Settings to scan the QR code with your phone or sign in directly on the TV.</div>' +
           '<div style="margin-top:28px;">' +
-            '<button id="goto-settings-btn" class="btn btn-primary focusable" data-focus-id="goto-settings">Sign In</button>' +
+            '<button id="goto-settings-btn" class="btn btn-primary focusable" data-focus-id="goto-settings" style="margin-right:12px;">Sign In</button>' +
+            '<button id="empty-demo-btn" class="btn btn-dark focusable" data-focus-id="empty-demo">Try Demo Mode</button>' +
           '</div>' +
         '</div>';
       var goBtn = document.getElementById('goto-settings-btn');
@@ -1096,6 +1099,10 @@
           showConnectWizard = true;
           switchTab('settings');
         };
+      }
+      var demoBtn = document.getElementById('empty-demo-btn');
+      if (demoBtn) {
+        demoBtn.onclick = function () { enterDemoMode(); };
       }
       if (prevFocusId) { TVNav.focusById(prevFocusId); }
       return;
@@ -1123,6 +1130,15 @@
       renderNotificationsTab(titleEl, subEl, actionsEl, bodyEl);
     } else if (activeTab === 'settings') {
       renderSettingsTab(titleEl, subEl, actionsEl, bodyEl);
+    }
+
+    if (demoMode && activeTab !== 'settings' && !reorderMode) {
+      var exitDemoHtml = '<button id="header-exit-demo" class="btn btn-ghost focusable" data-focus-id="header-exit-demo" style="margin-left:10px;">Exit Demo</button>';
+      actionsEl.innerHTML += exitDemoHtml;
+      var exDemoBtn = document.getElementById('header-exit-demo');
+      if (exDemoBtn) {
+        exDemoBtn.onclick = function () { exitDemoMode(); };
+      }
     }
 
     if (prevFocusId) {
@@ -2468,7 +2484,7 @@
       }
     }
 
-    if (config.go2rtcUrl && isSafeUrl(config.go2rtcUrl)) {
+    if (!demoMode && config.go2rtcUrl && isSafeUrl(config.go2rtcUrl)) {
       var slug = eid.replace(/^camera\./, '');
       var g2Url = config.go2rtcUrl + '/api/frame.jpeg?src=' + encodeURIComponent(slug) + '&t=' + nowTs;
       loadUrl(g2Url, loadFromHa);
@@ -2904,7 +2920,7 @@
       }
     }
 
-    if (cameraStreamMode === 'fullres') {
+    if (demoMode || cameraStreamMode === 'fullres') {
       startFullResSnapshotLoop();
       return;
     }
@@ -3279,6 +3295,7 @@
 
   /* ==================== SETTINGS & OAUTH2 CONNECT ==================== */
   function completeOAuthSignIn(result) {
+    demoMode = false;
     stopPairingSession();
     var expSec = result.expiresIn || 1800;
     var nextCfg = {
@@ -3488,6 +3505,7 @@
       html +=
         '<div class="discover-bar">' +
           '<div id="discover-list" class="discover-list">' + discHtml + '</div>' +
+          '<button id="try-demo-btn" class="btn btn-ghost focusable" data-focus-id="cfg-demo" style="margin-right:10px;"><i class="mdi mdi-play-circle-outline"></i> Try Demo Mode</button>' +
           '<button id="scan-lan-btn" class="btn btn-dark focusable" data-focus-id="cfg-scan"><i class="mdi mdi-radar"></i> Scan Network</button>' +
         '</div>';
 
@@ -3618,6 +3636,11 @@
 
     // Bind Wizard controls
     if (showConnectWizard) {
+      var demoStartBtn = document.getElementById('try-demo-btn');
+      if (demoStartBtn) {
+        demoStartBtn.onclick = function () { enterDemoMode(); };
+      }
+
       var scanBtn = document.getElementById('scan-lan-btn');
       if (scanBtn) {
         scanBtn.onclick = function () { runLanDiscovery(true); };
@@ -3970,10 +3993,71 @@
     if (prevFocusId) { TVNav.focusById(prevFocusId); }
   }
 
+  /* ==================== DEMO MODE & EXIT MODAL (LG QA) ==================== */
+  function enterDemoMode() {
+    stopPairingSession();
+    demoMode = true;
+    showConnectWizard = false;
+    cameraThumbCache = {};
+    cameraFailCooldown = {};
+    showToast('Demo Mode active \u2014 all controls are interactive');
+    startClient();
+    switchTab('home');
+  }
+
+  function exitDemoMode() {
+    demoMode = false;
+    cameraThumbCache = {};
+    cameraFailCooldown = {};
+    showConnectWizard = !config.haToken && !config.refreshToken;
+    showToast('Exited Demo Mode');
+    startClient();
+    switchTab((config.haToken || config.refreshToken) ? 'home' : 'settings');
+  }
+
+  function openExitModal() {
+    if (exitModalOpen) { return; }
+    exitModalOpen = true;
+    var modal = document.getElementById('exit-modal');
+    if (modal) {
+      modal.className = 'modal-backdrop';
+      TVNav.setScope(modal);
+      TVNav.focusById('exit-stay');
+    }
+  }
+
+  function closeExitModal() {
+    if (!exitModalOpen) { return; }
+    exitModalOpen = false;
+    var modal = document.getElementById('exit-modal');
+    if (modal) { modal.className = 'modal-backdrop hidden'; }
+    TVNav.setScope(document);
+    TVNav.focusById('nav-' + activeTab);
+  }
+
+  function confirmExitApp() {
+    stopCameraPolling();
+    stopPairingSession();
+    if (client) { client.disconnect(); }
+    if (global.webOS && typeof global.webOS.platformBack === 'function') {
+      global.webOS.platformBack();
+    } else {
+      try { global.close(); } catch (e) {}
+    }
+  }
+
+  function updateOfflineBanner() {
+    var el = document.getElementById('offline-banner');
+    if (!el) { return; }
+    var isOffline = (typeof navigator !== 'undefined' && navigator.onLine === false && !demoMode);
+    el.className = isOffline ? 'offline-banner' : 'offline-banner hidden';
+  }
+
   /* ==================== HA CLIENT BOOTSTRAP ==================== */
   function startClient() {
     if (client) { client.disconnect(); }
-    client = new HAClient({
+    var ClientCtor = (demoMode && global.DemoHAClient) ? global.DemoHAClient : HAClient;
+    client = new ClientCtor({
       haUrl: config.haUrl,
       haToken: config.haToken,
       refreshToken: config.refreshToken,
@@ -4154,6 +4238,21 @@
     document.getElementById('detail-modal').onclick = function (e) {
       if (e.target === this) { closeDetailModal(); }
     };
+    document.getElementById('exit-cancel-btn').onclick = closeExitModal;
+    document.getElementById('exit-confirm-btn').onclick = confirmExitApp;
+    document.getElementById('exit-modal').onclick = function (e) {
+      if (e.target === this) { closeExitModal(); }
+    };
+    global.addEventListener('offline', function () {
+      updateOfflineBanner();
+      setConnStatus('error', 'Network disconnected');
+    }, false);
+    global.addEventListener('online', function () {
+      updateOfflineBanner();
+      showToast('Network restored \u2014 reconnecting...');
+      if (client) { client.checkHealth(); }
+    }, false);
+    updateOfflineBanner();
     document.getElementById('cam-close-btn').onclick = closeCameraModal;
     document.getElementById('cam-refresh-btn').onclick = loadActiveCameraStream;
     document.getElementById('cam-mute-btn').onclick = function () {
@@ -4220,6 +4319,7 @@
         }
       },
       onBack: function () {
+        if (exitModalOpen) { closeExitModal(); return; }
         if (activeCameraIndex !== -1) { closeCameraModal(); return; }
         if (activeModalEntityId) { closeDetailModal(); return; }
         if (reorderMode) {
@@ -4241,9 +4341,7 @@
           TVNav.focusById('nav-' + activeTab);
           return;
         }
-        if (global.webOS && typeof global.webOS.platformBack === 'function') {
-          global.webOS.platformBack();
-        }
+        openExitModal();
       },
       onColorKey: function (code) {
         if (code === 403) { switchTab('lights'); }

@@ -1,0 +1,392 @@
+/*
+ * Pure ES5 Offline Demo Client for Home Assistant TV App
+ * Allows LG Content Store QA testers and first-time users to explore every screen
+ * and interactive control without requiring a live Home Assistant server.
+ */
+(function (global) {
+  'use strict';
+
+  function makeDemoCamSvg(title, accent, sceneType) {
+    var now = new Date();
+    var h = now.getHours();
+    var m = now.getMinutes();
+    var s = now.getSeconds();
+    var ts = (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+    var bg2 = sceneType === 'night' ? '#091124' : '#10223b';
+    var shape = '';
+    if (sceneType === 'front') {
+      shape = '<rect x="0" y="250" width="640" height="110" fill="#1e293b"/>' +
+        '<polygon points="180,250 460,250 560,360 80,360" fill="#334155"/>' +
+        '<rect x="60" y="130" width="120" height="120" fill="#1e3a5f" opacity="0.7"/>' +
+        '<circle cx="520" cy="85" r="28" fill="#fbbf24" opacity="0.22"/>';
+    } else if (sceneType === 'backyard') {
+      shape = '<rect x="0" y="245" width="640" height="115" fill="#143326"/>' +
+        '<rect x="0" y="210" width="640" height="35" fill="#1f2937"/>' +
+        '<circle cx="140" cy="180" r="55" fill="#166534" opacity="0.65"/>' +
+        '<circle cx="510" cy="170" r="65" fill="#15803d" opacity="0.55"/>';
+    } else if (sceneType === 'garage') {
+      shape = '<rect x="0" y="255" width="640" height="105" fill="#27272a"/>' +
+        '<rect x="90" y="95" width="210" height="160" rx="6" fill="#334155" stroke="#475569" stroke-width="3"/>' +
+        '<rect x="340" y="95" width="210" height="160" rx="6" fill="#334155" stroke="#475569" stroke-width="3"/>';
+    } else {
+      shape = '<rect x="0" y="250" width="640" height="110" fill="#1e293b"/>' +
+        '<rect x="160" y="170" width="320" height="85" rx="14" fill="#334155"/>' +
+        '<rect x="220" y="85" width="200" height="65" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="2" opacity="0.7"/>';
+    }
+    var svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">' +
+        '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="#0b1326"/>' +
+          '<stop offset="100%" stop-color="' + bg2 + '"/>' +
+        '</linearGradient></defs>' +
+        '<rect width="640" height="360" fill="url(#g)"/>' +
+        shape +
+        '<rect x="20" y="18" width="144" height="30" rx="8" fill="rgba(15,23,42,0.78)" stroke="' + accent + '" stroke-width="1.5"/>' +
+        '<circle cx="38" cy="33" r="5" fill="#22c55e"/>' +
+        '<text x="52" y="38" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="700">DEMO CAM</text>' +
+        '<text x="616" y="38" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="15">' + ts + '</text>' +
+        '<text x="320" y="334" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="15">' + title + ' \u00B7 Live Preview Sample</text>' +
+      '</svg>';
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
+
+  function DemoHAClient(options) {
+    options = options || {};
+    this.haUrl = 'http://demo.local';
+    this.haToken = 'demo';
+    this.isDemo = true;
+    this.onStatus = options.onStatus || function () {};
+    this.onReady = options.onReady || function () {};
+    this.onStateChanged = options.onStateChanged || function () {};
+    this.onNotifications = options.onNotifications || function () {};
+    this.onError = options.onError || function () {};
+
+    this.connected = false;
+    this.areas = {
+      living_room: { area_id: 'living_room', name: 'Living Room' },
+      kitchen: { area_id: 'kitchen', name: 'Kitchen' },
+      master_bedroom: { area_id: 'master_bedroom', name: 'Master Bedroom' },
+      patio: { area_id: 'patio', name: 'Patio' },
+      garage: { area_id: 'garage', name: 'Garage' }
+    };
+    this.devices = {};
+    this.entities = {};
+    this.dashboardIcons = {
+      'light.demo_living_room': 'mdi:sofa',
+      'light.demo_kitchen': 'mdi:silverware-fork-knife',
+      'light.demo_tv_accent': 'mdi:led-strip-variant',
+      'light.demo_master_bed': 'mdi:bed-king',
+      'light.demo_patio': 'mdi:string-lights',
+      'switch.demo_entry_light': 'mdi:door',
+      'fan.demo_living_fan': 'mdi:ceiling-fan',
+      'fan.demo_bedroom_fan': 'mdi:fan',
+      'cover.demo_garage_big': 'mdi:garage-variant',
+      'cover.demo_garage_small': 'mdi:garage'
+    };
+    this.states = {};
+    this.notifications = {
+      demo_welcome: {
+        notification_id: 'demo_welcome',
+        title: 'Demo Mode Active',
+        message: 'All controls are interactive! Toggle lights, adjust thermostats, test media, or long-press any tile to reorder.',
+        created_at: new Date().toISOString()
+      },
+      demo_pkg: {
+        notification_id: 'demo_pkg',
+        title: 'Front Porch Motion',
+        message: 'Sample notification from Home Assistant. Click Dismiss to clear it.',
+        created_at: new Date().toISOString()
+      }
+    };
+    this._seedData();
+  }
+
+  DemoHAClient.prototype._addEntity = function (id, state, attrs, areaId) {
+    this.states[id] = { entity_id: id, state: state, attributes: attrs || {} };
+    this.entities[id] = { entity_id: id, area_id: areaId || null, disabled_by: null, hidden_by: null };
+  };
+
+  DemoHAClient.prototype._seedData = function () {
+    // Weather
+    this._addEntity('weather.demo_home', 'sunny', { friendly_name: 'Home Weather', temperature: 72 }, null);
+
+    // Lights
+    this._addEntity('light.demo_living_room', 'on', {
+      friendly_name: 'Living Room Ceiling',
+      brightness: 215,
+      supported_color_modes: ['brightness']
+    }, 'living_room');
+    this._addEntity('light.demo_tv_accent', 'on', {
+      friendly_name: 'TV Ambient Strip',
+      brightness: 190,
+      rgb_color: [56, 189, 248],
+      supported_color_modes: ['rgb']
+    }, 'living_room');
+    this._addEntity('light.demo_kitchen', 'on', {
+      friendly_name: 'Kitchen Island',
+      brightness: 255,
+      supported_color_modes: ['brightness']
+    }, 'kitchen');
+    this._addEntity('light.demo_master_bed', 'off', {
+      friendly_name: 'Master Bedroom Lamp',
+      brightness: 0,
+      supported_color_modes: ['color_temp', 'rgb']
+    }, 'master_bedroom');
+    this._addEntity('light.demo_patio', 'off', {
+      friendly_name: 'Patio String Lights',
+      supported_color_modes: ['onoff']
+    }, 'patio');
+    this._addEntity('switch.demo_entry_light', 'off', {
+      friendly_name: 'Entryway Light'
+    }, 'living_room');
+
+    // Fans
+    this._addEntity('fan.demo_living_fan', 'on', {
+      friendly_name: 'Living Room Fan',
+      percentage: 50
+    }, 'living_room');
+    this._addEntity('fan.demo_bedroom_fan', 'off', {
+      friendly_name: 'Bedroom Ceiling Fan',
+      percentage: 0
+    }, 'master_bedroom');
+
+    // Thermostats
+    this._addEntity('climate.demo_living_room', 'heat', {
+      friendly_name: 'Living Room Thermostat',
+      current_temperature: 68,
+      temperature: 71,
+      current_humidity: 44,
+      hvac_action: 'heating',
+      hvac_modes: ['off', 'heat', 'cool', 'heat_cool'],
+      min_temp: 50,
+      max_temp: 85,
+      target_temp_step: 1
+    }, 'living_room');
+    this._addEntity('climate.demo_upstairs', 'cool', {
+      friendly_name: 'Upstairs Thermostat',
+      current_temperature: 70,
+      temperature: 72,
+      current_humidity: 42,
+      hvac_action: 'idle',
+      hvac_modes: ['off', 'heat', 'cool', 'heat_cool'],
+      min_temp: 50,
+      max_temp: 85,
+      target_temp_step: 1
+    }, 'master_bedroom');
+
+    // Cameras
+    this._addEntity('camera.demo_front_door', 'idle', {
+      friendly_name: 'Front Driveway',
+      demo_scene: 'front',
+      demo_accent: '#38bdf8'
+    }, 'patio');
+    this._addEntity('camera.demo_backyard', 'idle', {
+      friendly_name: 'Backyard Patio',
+      demo_scene: 'backyard',
+      demo_accent: '#4ade80'
+    }, 'patio');
+    this._addEntity('camera.demo_garage', 'idle', {
+      friendly_name: 'Garage Bays',
+      demo_scene: 'garage',
+      demo_accent: '#fbbf24'
+    }, 'garage');
+    this._addEntity('camera.demo_living', 'idle', {
+      friendly_name: 'Living Room',
+      demo_scene: 'indoor',
+      demo_accent: '#a78bfa'
+    }, 'living_room');
+
+    // Media Players
+    this._addEntity('media_player.demo_living_tv', 'playing', {
+      friendly_name: 'Living Room Soundbar',
+      device_class: 'tv',
+      media_title: 'Ambient Chill Radio',
+      media_artist: 'Home Audio',
+      volume_level: 0.35,
+      is_volume_muted: false,
+      supported_features: 24381
+    }, 'living_room');
+    this._addEntity('media_player.demo_kitchen_speaker', 'paused', {
+      friendly_name: 'Kitchen Speaker',
+      device_class: 'speaker',
+      media_title: 'Morning Jazz',
+      media_artist: 'Kitchen Group',
+      volume_level: 0.45,
+      is_volume_muted: false,
+      supported_features: 24381
+    }, 'kitchen');
+
+    // Security (Covers, Lock, Alarm, Door/Window sensors)
+    this._addEntity('cover.demo_garage_big', 'closed', { friendly_name: 'Garage Door Big', device_class: 'garage' }, 'garage');
+    this._addEntity('cover.demo_garage_small', 'closed', { friendly_name: 'Garage Door Small', device_class: 'garage' }, 'garage');
+    this._addEntity('lock.demo_front_door', 'locked', { friendly_name: 'Front Door Lock' }, 'living_room');
+    this._addEntity('alarm_control_panel.demo_alarm', 'armed_home', { friendly_name: 'Home Security' }, null);
+    this._addEntity('binary_sensor.demo_front_door', 'off', { friendly_name: 'Front Door', device_class: 'door' }, 'living_room');
+    this._addEntity('binary_sensor.demo_patio_door', 'off', { friendly_name: 'Patio Sliding Door', device_class: 'door' }, 'patio');
+    this._addEntity('binary_sensor.demo_kitchen_window', 'on', { friendly_name: 'Kitchen Window', device_class: 'window' }, 'kitchen');
+    this._addEntity('binary_sensor.demo_living_window', 'off', { friendly_name: 'Living Room Window', device_class: 'window' }, 'living_room');
+
+    // Routines
+    this._addEntity('scene.demo_movie_night', 'scening', { friendly_name: 'Movie Night' }, 'living_room');
+    this._addEntity('scene.demo_bright_day', 'scening', { friendly_name: 'Bright Day' }, 'living_room');
+    this._addEntity('script.demo_good_night', 'off', { friendly_name: 'Good Night' }, null);
+
+    // Vacuum
+    this._addEntity('vacuum.demo_roborock', 'docked', {
+      friendly_name: 'Downstairs Vacuum',
+      battery_level: 94,
+      fan_speed: 'Balanced'
+    }, 'living_room');
+  };
+
+  DemoHAClient.prototype.connect = function () {
+    var self = this;
+    this.connected = true;
+    this.onStatus('connected', 'Demo Mode');
+    setTimeout(function () {
+      self._emitNotifications(false);
+      self.onReady();
+    }, 80);
+  };
+
+  DemoHAClient.prototype.disconnect = function () {
+    this.connected = false;
+  };
+
+  DemoHAClient.prototype.checkHealth = function () {};
+
+  DemoHAClient.prototype.getAreaName = function (entityId) {
+    var reg = this.entities[entityId];
+    if (reg && reg.area_id && this.areas[reg.area_id]) {
+      return this.areas[reg.area_id].name;
+    }
+    return 'Other';
+  };
+
+  DemoHAClient.prototype.isEntityVisible = function () {
+    return true;
+  };
+
+  DemoHAClient.prototype._emitNotifications = function (isNew) {
+    var list = [];
+    for (var id in this.notifications) {
+      if (this.notifications.hasOwnProperty(id)) { list.push(this.notifications[id]); }
+    }
+    this.onNotifications(list, !!isNew);
+  };
+
+  DemoHAClient.prototype.dismissNotification = function (id) {
+    delete this.notifications[id];
+    this._emitNotifications(false);
+  };
+
+  DemoHAClient.prototype.dismissAllNotifications = function () {
+    this.notifications = {};
+    this._emitNotifications(false);
+  };
+
+  DemoHAClient.prototype.signPath = function (path, expires, cb) {
+    var m = /camera\.[a-z0-9_]+/i.exec(path || '');
+    var eid = m ? m[0] : 'camera.demo_front_door';
+    var st = this.states[eid];
+    var attrs = st ? (st.attributes || {}) : {};
+    var dataUrl = makeDemoCamSvg(attrs.friendly_name || eid, attrs.demo_accent || '#38bdf8', attrs.demo_scene || 'front');
+    if (cb) { cb(null, dataUrl); }
+  };
+
+  DemoHAClient.prototype.getCameraStreamUrl = function (entityId, cb) {
+    if (cb) { cb({ message: 'Demo mode uses live preview snapshots' }, null); }
+  };
+
+  DemoHAClient.prototype.callService = function (domain, service, data, cb) {
+    data = data || {};
+    var ids = data.entity_id ? (Array.isArray(data.entity_id) ? data.entity_id : [data.entity_id]) : [];
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      var st = this.states[id];
+      if (!st) { continue; }
+      var oldCopy = { entity_id: id, state: st.state, attributes: st.attributes };
+      var attrs = st.attributes || {};
+
+      if (domain === 'light' || domain === 'switch' || domain === 'homeassistant') {
+        if (service === 'toggle') {
+          st.state = st.state === 'on' ? 'off' : 'on';
+          if (st.state === 'on' && !attrs.brightness) { attrs.brightness = 220; }
+        } else if (service === 'turn_on') {
+          st.state = 'on';
+          if (data.brightness_pct !== undefined) { attrs.brightness = Math.round((data.brightness_pct / 100) * 255); }
+          if (data.rgb_color) { attrs.rgb_color = data.rgb_color; }
+        } else if (service === 'turn_off') {
+          st.state = 'off';
+        }
+      } else if (domain === 'fan') {
+        if (service === 'toggle') {
+          st.state = st.state === 'on' ? 'off' : 'on';
+          attrs.percentage = st.state === 'on' ? (attrs.percentage || 50) : 0;
+        } else if (service === 'turn_off') {
+          st.state = 'off';
+          attrs.percentage = 0;
+        } else if (service === 'set_percentage') {
+          attrs.percentage = data.percentage || 50;
+          st.state = attrs.percentage > 0 ? 'on' : 'off';
+        }
+      } else if (domain === 'climate') {
+        if (service === 'set_temperature') {
+          if (data.temperature !== undefined) { attrs.temperature = data.temperature; }
+          if (data.target_temp_low !== undefined) { attrs.target_temp_low = data.target_temp_low; }
+          if (data.target_temp_high !== undefined) { attrs.target_temp_high = data.target_temp_high; }
+        } else if (service === 'set_hvac_mode' && data.hvac_mode) {
+          st.state = data.hvac_mode;
+        }
+        if (st.state === 'off') { attrs.hvac_action = 'off'; }
+        else if (st.state === 'heat' && attrs.current_temperature < attrs.temperature) { attrs.hvac_action = 'heating'; }
+        else if (st.state === 'cool' && attrs.current_temperature > attrs.temperature) { attrs.hvac_action = 'cooling'; }
+        else { attrs.hvac_action = 'idle'; }
+      } else if (domain === 'media_player') {
+        if (service === 'media_play') { st.state = 'playing'; }
+        else if (service === 'media_pause') { st.state = 'paused'; }
+        else if (service === 'media_play_pause') { st.state = st.state === 'playing' ? 'paused' : 'playing'; }
+        else if (service === 'volume_set' && data.volume_level !== undefined) { attrs.volume_level = data.volume_level; }
+        else if (service === 'volume_up') { attrs.volume_level = Math.min(1, (attrs.volume_level || 0.3) + 0.05); }
+        else if (service === 'volume_down') { attrs.volume_level = Math.max(0, (attrs.volume_level || 0.3) - 0.05); }
+        else if (service === 'volume_mute') { attrs.is_volume_muted = !!data.is_volume_muted; }
+        else if (service === 'turn_off' || service === 'toggle') { st.state = st.state === 'off' ? 'playing' : 'off'; }
+        else if (service === 'turn_on') { st.state = 'playing'; }
+      } else if (domain === 'cover') {
+        if (service === 'open_cover') { st.state = 'open'; }
+        else if (service === 'close_cover') { st.state = 'closed'; }
+      } else if (domain === 'lock') {
+        if (service === 'lock') { st.state = 'locked'; }
+        else if (service === 'unlock') { st.state = 'unlocked'; }
+      } else if (domain === 'alarm_control_panel') {
+        if (service === 'alarm_arm_home') { st.state = 'armed_home'; }
+        else if (service === 'alarm_arm_away') { st.state = 'armed_away'; }
+        else if (service === 'alarm_disarm') { st.state = 'disarmed'; }
+      } else if (domain === 'vacuum') {
+        if (service === 'start') { st.state = 'cleaning'; }
+        else if (service === 'pause') { st.state = 'paused'; }
+        else if (service === 'return_to_base') { st.state = 'docked'; }
+      } else if (domain === 'scene' || domain === 'script') {
+        if (id === 'scene.demo_movie_night') {
+          this.states['light.demo_living_room'].state = 'off';
+          this.states['light.demo_tv_accent'].state = 'on';
+          this.states['light.demo_tv_accent'].attributes.rgb_color = [99, 102, 241];
+          this.onStateChanged('light.demo_living_room', this.states['light.demo_living_room'], oldCopy);
+        } else if (id === 'scene.demo_bright_day') {
+          this.states['light.demo_living_room'].state = 'on';
+          this.states['light.demo_living_room'].attributes.brightness = 255;
+          this.onStateChanged('light.demo_living_room', this.states['light.demo_living_room'], oldCopy);
+        } else if (id === 'script.demo_good_night') {
+          this.states['light.demo_living_room'].state = 'off';
+          this.states['light.demo_kitchen'].state = 'off';
+          this.onStateChanged('light.demo_living_room', this.states['light.demo_living_room'], oldCopy);
+        }
+      }
+
+      this.onStateChanged(id, st, oldCopy);
+    }
+    if (cb) { cb(null, {}); }
+  };
+
+  global.DemoHAClient = DemoHAClient;
+})(window);
