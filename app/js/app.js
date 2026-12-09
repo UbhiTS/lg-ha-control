@@ -25,7 +25,7 @@
   var sidebarDragTab = null;
   var longPressTimer = null;
   var suppressNextClick = false;
-  var DEFAULT_SIDEBAR_ORDER = ['home', 'lights', 'fans', 'thermostats', 'cameras', 'media', 'security', 'routines', 'vacuum', 'notifications', 'settings'];
+  var DEFAULT_SIDEBAR_ORDER = ['home', 'lights', 'fans', 'thermostats', 'energy', 'cameras', 'media', 'security', 'routines', 'vacuum', 'notifications', 'settings'];
 
   var selectedLightFilter = null;
   var selectedFanFilter = null;
@@ -66,6 +66,10 @@
   var activeModalType = null; // 'light' | 'fan'
   var toastTimer = null;
   var mediaVolCache = {};
+  var energyDayStatsCache = {};
+  var energyStatsFetchedAt = 0;
+  var energyStatsFetching = false;
+  var energyEntitySet = {};
   var renderThrottleTimer = null;
   var pendingContentRender = false;
   var pendingBadgeUpdate = false;
@@ -698,6 +702,15 @@
       bTherm.textContent = lrTemp !== null ? (Math.round(lrTemp) + '\u00B0') : ('' + climates.length);
     }
 
+    var energySnap = getEnergySnapshot();
+    setNavVisible('energy', energySnap.hasEnergy);
+    var bEnergy = document.getElementById('badge-energy');
+    if (bEnergy && energySnap.hasEnergy) {
+      var badgeKw = energySnap.houseKw !== null ? energySnap.houseKw : energySnap.solarKw;
+      bEnergy.textContent = badgeKw !== null ? (badgeKw.toFixed(1) + 'kW') : '--';
+      bEnergy.className = 'nav-badge' + ((energySnap.solarKw !== null && energySnap.solarKw >= 0.05) ? ' has-active' : '');
+    }
+
     var cams = getCameraEntities();
     setNavVisible('cameras', cams.length > 0);
     var bCams = document.getElementById('badge-cameras');
@@ -1016,6 +1029,9 @@
       var dc = st && st.attributes ? st.attributes.device_class : '';
       return dc === 'door' || dc === 'window' || dc === 'garage_door' || dc === 'opening';
     }
+    if (dom === 'sensor' && energyEntitySet[entityId]) {
+      return true;
+    }
     return false;
   }
 
@@ -1024,8 +1040,11 @@
     if (activeTab === 'cameras' || activeTab === 'settings' || activeTab === 'notifications') {
       return false;
     }
+    if (activeTab === 'energy') {
+      return !!energyEntitySet[entityId];
+    }
     if (activeTab === 'home') {
-      return dom !== 'camera' && dom !== 'weather';
+      return dom !== 'camera' && dom !== 'weather' && dom !== 'sensor';
     }
     if (activeTab === 'lights') { return dom === 'light' || dom === 'switch'; }
     if (activeTab === 'fans') { return dom === 'fan' || dom === 'switch'; }
@@ -1116,6 +1135,8 @@
       renderFansTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
     } else if (activeTab === 'thermostats') {
       renderThermostatsTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
+    } else if (activeTab === 'energy') {
+      renderEnergyTab(titleEl, subEl, actionsEl, bodyEl);
     } else if (activeTab === 'cameras') {
       renderCamerasTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
     } else if (activeTab === 'media') {
@@ -2331,6 +2352,472 @@
     bodyEl.innerHTML = html;
     bindTileAndClimateControls(bodyEl);
     bindReorderInteractions(bodyEl, 'thermostats', climIds);
+  }
+
+  /* ==================== ENERGY DASHBOARD ==================== */
+  function parseSensorNumber(st) {
+    if (!st || st.state === undefined || st.state === null) { return null; }
+    if (st.state === 'unavailable' || st.state === 'unknown') { return null; }
+    var n = parseFloat(st.state);
+    return isNaN(n) ? null : n;
+  }
+
+  function parsePowerKw(st) {
+    var v = parseSensorNumber(st);
+    if (v === null) { return null; }
+    var u = (st.attributes && st.attributes.unit_of_measurement) ? String(st.attributes.unit_of_measurement).trim() : 'kW';
+    if (u === 'W') { return v / 1000; }
+    if (u === 'MW') { return v * 1000; }
+    return v;
+  }
+
+  function parseEnergyKwh(st) {
+    var v = parseSensorNumber(st);
+    if (v === null) { return null; }
+    var u = (st.attributes && st.attributes.unit_of_measurement) ? String(st.attributes.unit_of_measurement).trim() : 'kWh';
+    if (u === 'Wh') { return v / 1000; }
+    if (u === 'MWh') { return v * 1000; }
+    return v;
+  }
+
+  function formatPower(kw) {
+    if (kw === null || kw === undefined || isNaN(kw)) { return '--'; }
+    var abs = Math.abs(kw);
+    if (abs < 0.01) { return '0.00 kW'; }
+    if (abs < 1) { return Math.round(abs * 1000) + ' W'; }
+    return abs.toFixed(2) + ' kW';
+  }
+
+  function formatKwh(kwh) {
+    if (kwh === null || kwh === undefined || isNaN(kwh)) { return '--'; }
+    return (kwh < 0 ? 0 : kwh).toFixed(1) + ' kWh';
+  }
+
+  function discoverEnergyConfig() {
+    var cfg = {
+      solarStats: [],
+      gridInStats: [],
+      gridOutStats: [],
+      batInStats: [],
+      batOutStats: [],
+      solarPowerId: null,
+      batteryPowerId: null,
+      batterySocId: null,
+      batteryReserveId: null,
+      gridPowerId: null,
+      loadPowerId: null,
+      forecastTomorrowId: null
+    };
+    if (!client || !client.states) { return cfg; }
+
+    var energyDeviceIds = {};
+    var prefs = client.energyPrefs;
+    if (prefs && prefs.energy_sources && prefs.energy_sources.length) {
+      for (var i = 0; i < prefs.energy_sources.length; i++) {
+        var src = prefs.energy_sources[i];
+        if (!src || !src.type) { continue; }
+        var ids = [];
+        if (src.type === 'solar') {
+          if (src.stat_energy_from) { cfg.solarStats.push(src.stat_energy_from); ids.push(src.stat_energy_from); }
+        } else if (src.type === 'grid') {
+          if (src.stat_energy_from) { cfg.gridInStats.push(src.stat_energy_from); ids.push(src.stat_energy_from); }
+          if (src.stat_energy_to) { cfg.gridOutStats.push(src.stat_energy_to); ids.push(src.stat_energy_to); }
+          if (src.flow_from && src.flow_from.length) {
+            for (var gf = 0; gf < src.flow_from.length; gf++) {
+              if (src.flow_from[gf].stat_energy_from) { cfg.gridInStats.push(src.flow_from[gf].stat_energy_from); ids.push(src.flow_from[gf].stat_energy_from); }
+            }
+          }
+          if (src.flow_to && src.flow_to.length) {
+            for (var gt = 0; gt < src.flow_to.length; gt++) {
+              if (src.flow_to[gt].stat_energy_to) { cfg.gridOutStats.push(src.flow_to[gt].stat_energy_to); ids.push(src.flow_to[gt].stat_energy_to); }
+            }
+          }
+        } else if (src.type === 'battery') {
+          if (src.stat_energy_from) { cfg.batOutStats.push(src.stat_energy_from); ids.push(src.stat_energy_from); }
+          if (src.stat_energy_to) { cfg.batInStats.push(src.stat_energy_to); ids.push(src.stat_energy_to); }
+        }
+        for (var j = 0; j < ids.length; j++) {
+          var reg = client.entities ? client.entities[ids[j]] : null;
+          if (reg && reg.device_id) { energyDeviceIds[reg.device_id] = true; }
+        }
+      }
+    }
+
+    function pickBestSensor(re, wantDeviceClass, preferSameDevice) {
+      var bestId = null;
+      var bestScore = -1;
+      for (var id in client.states) {
+        if (!client.states.hasOwnProperty(id) || getDomain(id) !== 'sensor') { continue; }
+        var st = client.states[id];
+        if (!st || st.state === 'unavailable' || st.state === 'unknown') { continue; }
+        if (isNaN(parseFloat(st.state))) { continue; }
+        var attrs = st.attributes || {};
+        if (wantDeviceClass && attrs.device_class && attrs.device_class !== wantDeviceClass) { continue; }
+        if (wantDeviceClass === 'power' && attrs.device_class !== 'power') {
+          var u = attrs.unit_of_measurement || '';
+          if (u !== 'W' && u !== 'kW' && u !== 'MW') { continue; }
+        }
+        if (wantDeviceClass === 'battery' && attrs.device_class !== 'battery') {
+          if (attrs.unit_of_measurement !== '%') { continue; }
+        }
+        if (/forecast|production_now|remaining|tomorrow|target|signed/i.test(id)) { continue; }
+        if (!re.test(id)) { continue; }
+        var score = 10;
+        var sreg = client.entities ? client.entities[id] : null;
+        if (preferSameDevice && sreg && sreg.device_id && energyDeviceIds[sreg.device_id]) {
+          score += 50;
+        }
+        if (wantDeviceClass && attrs.device_class === wantDeviceClass) {
+          score += 15;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = id;
+        }
+      }
+      return bestId;
+    }
+
+    cfg.solarPowerId = pickBestSensor(/(solar|pv|photovoltaic).*(power|prod|gen|export)|^sensor\.(solar|pv)_power$/i, 'power', true);
+    cfg.batteryPowerId = pickBestSensor(/(battery|powerwall|bess|storage).*power/i, 'power', true);
+    cfg.gridPowerId = pickBestSensor(/(site|grid|utility|meter).*power/i, 'power', true);
+    cfg.loadPowerId = pickBestSensor(/(load|house|home_consumption|home_load).*power|^sensor\.(house_load|home_load)$/i, 'power', true);
+    cfg.batterySocId = pickBestSensor(/(gateway|powerwall|solar|home_energy|demo_energy|energy_battery|inverter|bess|enphase|solaredge|fronius|sungrow|victron|battery_soc|state_of_charge).*(charge|soc|level|percent)|^sensor\.(battery_soc|battery_charge|battery_level)$/i, 'battery', true);
+    cfg.batteryReserveId = pickBestSensor(/backup_reserve|battery_reserve/i, null, true);
+
+    for (var fid in client.states) {
+      if (client.states.hasOwnProperty(fid) && getDomain(fid) === 'sensor' && /energy_production_tomorrow|solar.*forecast.*tomorrow/i.test(fid)) {
+        cfg.forecastTomorrowId = fid;
+        break;
+      }
+    }
+
+    // Track only the discovered energy sensors for live state_changed updates
+    energyEntitySet = {};
+    var tracked = [cfg.solarPowerId, cfg.batteryPowerId, cfg.batterySocId, cfg.batteryReserveId, cfg.gridPowerId, cfg.loadPowerId]
+      .concat(cfg.solarStats, cfg.gridInStats, cfg.gridOutStats, cfg.batInStats, cfg.batOutStats);
+    for (var t = 0; t < tracked.length; t++) {
+      if (tracked[t]) { energyEntitySet[tracked[t]] = true; }
+    }
+
+    return cfg;
+  }
+
+  function sumStatIdsToday(statIds) {
+    if (!statIds || !statIds.length) { return null; }
+    var sum = 0;
+    var hasAny = false;
+    for (var i = 0; i < statIds.length; i++) {
+      var sid = statIds[i];
+      var arr = energyDayStatsCache[sid];
+      if (arr && arr.length > 0) {
+        hasAny = true;
+        var lastEntry = arr[arr.length - 1];
+        var dayChange = 0;
+        for (var k = 0; k < arr.length; k++) {
+          if (arr[k].change !== undefined && arr[k].change !== null) {
+            dayChange += arr[k].change;
+          }
+        }
+        // Add live intra-hour increment since the last hourly statistics point
+        var liveVal = client && client.states ? parseEnergyKwh(client.states[sid]) : null;
+        if (liveVal !== null && lastEntry && lastEntry.state !== undefined && lastEntry.state !== null && liveVal >= lastEntry.state) {
+          dayChange += (liveVal - lastEntry.state);
+        }
+        sum += Math.max(0, dayChange);
+      }
+    }
+    return hasAny ? sum : null;
+  }
+
+  function getEnergySnapshot() {
+    var cfg = discoverEnergyConfig();
+    var hasStats = (cfg.solarStats.length + cfg.gridInStats.length + cfg.gridOutStats.length + cfg.batInStats.length + cfg.batOutStats.length) > 0;
+    var hasPower = !!(cfg.solarPowerId || cfg.batteryPowerId || cfg.gridPowerId || cfg.loadPowerId);
+    var hasEnergy = hasStats || hasPower;
+
+    var rawSolar = cfg.solarPowerId ? parsePowerKw(client.states[cfg.solarPowerId]) : null;
+    var solarKw = rawSolar !== null ? (rawSolar < 0.01 ? 0 : rawSolar) : null;
+    var batKw = cfg.batteryPowerId ? parsePowerKw(client.states[cfg.batteryPowerId]) : null;
+    var gridKw = cfg.gridPowerId ? parsePowerKw(client.states[cfg.gridPowerId]) : null;
+    var loadRaw = cfg.loadPowerId ? parsePowerKw(client.states[cfg.loadPowerId]) : null;
+    var houseKw = loadRaw !== null
+      ? Math.max(0, loadRaw)
+      : ((solarKw !== null || gridKw !== null || batKw !== null)
+          ? Math.max(0, (solarKw || 0) + (gridKw || 0) + (batKw || 0))
+          : null);
+
+    var batSoc = cfg.batterySocId ? parseSensorNumber(client.states[cfg.batterySocId]) : null;
+    var batReserve = cfg.batteryReserveId ? parseSensorNumber(client.states[cfg.batteryReserveId]) : null;
+    var forecastTomorrow = cfg.forecastTomorrowId ? parseEnergyKwh(client.states[cfg.forecastTomorrowId]) : null;
+
+    var solarKwh = sumStatIdsToday(cfg.solarStats);
+    var gridInKwh = sumStatIdsToday(cfg.gridInStats);
+    var gridOutKwh = sumStatIdsToday(cfg.gridOutStats);
+    var batInKwh = sumStatIdsToday(cfg.batInStats);
+    var batOutKwh = sumStatIdsToday(cfg.batOutStats);
+    var houseKwh = null;
+    if (solarKwh !== null || gridInKwh !== null || batOutKwh !== null) {
+      houseKwh = Math.max(0, (solarKwh || 0) + (gridInKwh || 0) + (batOutKwh || 0) - (gridOutKwh || 0) - (batInKwh || 0));
+    }
+    var selfPoweredPct = null;
+    if (houseKwh !== null && houseKwh > 0.05 && gridInKwh !== null) {
+      selfPoweredPct = Math.max(0, Math.min(100, Math.round(((houseKwh - gridInKwh) / houseKwh) * 100)));
+    }
+
+    return {
+      cfg: cfg,
+      hasEnergy: hasEnergy,
+      solarKw: solarKw,
+      batKw: batKw,
+      gridKw: gridKw,
+      houseKw: houseKw,
+      batSoc: batSoc,
+      batReserve: batReserve,
+      forecastTomorrow: forecastTomorrow,
+      solarKwh: solarKwh,
+      gridInKwh: gridInKwh,
+      gridOutKwh: gridOutKwh,
+      batInKwh: batInKwh,
+      batOutKwh: batOutKwh,
+      houseKwh: houseKwh,
+      selfPoweredPct: selfPoweredPct
+    };
+  }
+
+  function ensureEnergyDayStats(force) {
+    if (!client || !client.connected || typeof client.getEnergyDayStats !== 'function') { return; }
+    var now = new Date().getTime();
+    if (!force && energyStatsFetchedAt && (now - energyStatsFetchedAt) < 60000) { return; }
+    if (energyStatsFetching) { return; }
+
+    var cfg = discoverEnergyConfig();
+    var allStatIds = [].concat(cfg.solarStats, cfg.gridInStats, cfg.gridOutStats, cfg.batInStats, cfg.batOutStats);
+    if (allStatIds.length === 0) { return; }
+
+    energyStatsFetching = true;
+    client.getEnergyDayStats(allStatIds, function (err, res) {
+      energyStatsFetching = false;
+      if (!err && res) {
+        energyDayStatsCache = res;
+        energyStatsFetchedAt = new Date().getTime();
+        if (activeTab === 'energy') {
+          renderCurrentTab(true);
+        }
+      }
+    });
+  }
+
+  function buildEnergyFlowSvg(snap) {
+    var solar = snap.solarKw || 0;
+    var grid = snap.gridKw || 0;       // + importing, - exporting
+    var bat = snap.batKw || 0;         // + discharging, - charging
+    var house = snap.houseKw || 0;
+
+    var gridIn = grid > 0.02 ? grid : 0;
+    var gridOut = grid < -0.02 ? -grid : 0;
+    var batOut = bat > 0.02 ? bat : 0;
+    var batIn = bat < -0.02 ? -bat : 0;
+
+    var solarToHouse = Math.min(solar, house);
+    var solarRem = Math.max(0, solar - solarToHouse);
+    var solarToBat = Math.min(solarRem, batIn);
+    var solarToGrid = Math.min(Math.max(0, solarRem - solarToBat), gridOut);
+
+    var cSolar = solar >= 0.02 ? '#fbbf24' : '#334155';
+    var cBat = (batIn > 0 || batOut > 0) ? '#4ade80' : '#334155';
+    var cGrid = gridIn > 0 ? '#fb7185' : (gridOut > 0 ? '#38bdf8' : '#334155');
+    var cHouse = '#a78bfa';
+
+    var gridExportOther = Math.max(0, gridOut - solarToGrid);
+    var lineSolarHouse = solarToHouse >= 0.02 ? '#fbbf24' : 'rgba(148,163,184,0.20)';
+    var lineSolarBat = solarToBat >= 0.02 ? '#4ade80' : 'rgba(148,163,184,0.16)';
+    var lineSolarGrid = solarToGrid >= 0.02 ? '#38bdf8' : 'rgba(148,163,184,0.16)';
+    var lineBatHouse = batOut >= 0.02 ? '#4ade80' : (batIn >= 0.02 && solarToBat < batIn ? '#fb7185' : 'rgba(148,163,184,0.20)');
+    var lineGridHouse = gridIn >= 0.02 ? '#fb7185' : (gridExportOther >= 0.02 ? '#38bdf8' : 'rgba(148,163,184,0.20)');
+
+    return (
+      '<svg viewBox="0 0 560 310" width="560" height="310">' +
+        // Connector lines
+        '<line x1="280" y1="98" x2="280" y2="162" stroke="' + lineSolarHouse + '" stroke-width="' + (solarToHouse >= 0.02 ? '4' : '2') + '" stroke-dasharray="' + (solarToHouse >= 0.02 ? '0' : '6,6') + '"/>' +
+        '<path d="M 244 74 Q 140 82 104 166" fill="none" stroke="' + lineSolarBat + '" stroke-width="' + (solarToBat >= 0.02 ? '3.5' : '2') + '" stroke-dasharray="' + (solarToBat >= 0.02 ? '0' : '6,6') + '"/>' +
+        '<path d="M 316 74 Q 420 82 456 166" fill="none" stroke="' + lineSolarGrid + '" stroke-width="' + (solarToGrid >= 0.02 ? '3.5' : '2') + '" stroke-dasharray="' + (solarToGrid >= 0.02 ? '0' : '6,6') + '"/>' +
+        '<line x1="138" y1="205" x2="238" y2="205" stroke="' + lineBatHouse + '" stroke-width="' + ((batOut >= 0.02 || (batIn >= 0.02 && solarToBat < batIn)) ? '4' : '2') + '" stroke-dasharray="' + ((batOut >= 0.02 || (batIn >= 0.02 && solarToBat < batIn)) ? '0' : '6,6') + '"/>' +
+        '<line x1="322" y1="205" x2="422" y2="205" stroke="' + lineGridHouse + '" stroke-width="' + ((gridIn >= 0.02 || gridExportOther >= 0.02) ? '4' : '2') + '" stroke-dasharray="' + ((gridIn >= 0.02 || gridExportOther >= 0.02) ? '0' : '6,6') + '"/>' +
+
+        // Flow labels on active lines
+        (solarToHouse >= 0.02 ? '<text x="292" y="136" fill="#fde68a" font-size="13" font-weight="700">\u2193 ' + escapeHtml(formatPower(solarToHouse)) + '</text>' : '') +
+        (solarToBat >= 0.02 ? '<text x="140" y="84" text-anchor="middle" fill="#86efac" font-size="13" font-weight="700">\u2199 ' + escapeHtml(formatPower(solarToBat)) + '</text>' : '') +
+        (solarToGrid >= 0.02 ? '<text x="420" y="84" text-anchor="middle" fill="#7dd3fc" font-size="13" font-weight="700">\u2198 ' + escapeHtml(formatPower(solarToGrid)) + '</text>' : '') +
+        (batOut >= 0.02 ? '<text x="188" y="194" text-anchor="middle" fill="#86efac" font-size="13" font-weight="700">' + escapeHtml(formatPower(batOut)) + ' \u2192</text>' : '') +
+        (gridIn >= 0.02 ? '<text x="372" y="194" text-anchor="middle" fill="#fda4af" font-size="13" font-weight="700">\u2190 ' + escapeHtml(formatPower(gridIn)) + '</text>' : '') +
+        (gridExportOther >= 0.02 ? '<text x="372" y="194" text-anchor="middle" fill="#7dd3fc" font-size="13" font-weight="700">' + escapeHtml(formatPower(gridExportOther)) + ' \u2192</text>' : '') +
+
+        // Solar Node (top)
+        '<circle cx="280" cy="58" r="42" fill="#131c31" stroke="' + cSolar + '" stroke-width="3"/>' +
+        '<text x="280" y="52" text-anchor="middle" fill="#94a3b8" font-size="12" font-weight="700">SOLAR</text>' +
+        '<text x="280" y="73" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="700">' + escapeHtml(formatPower(solar)) + '</text>' +
+
+        // Battery Node (left)
+        '<circle cx="96" cy="205" r="44" fill="#131c31" stroke="' + cBat + '" stroke-width="3"/>' +
+        '<text x="96" y="195" text-anchor="middle" fill="#94a3b8" font-size="12" font-weight="700">BATTERY</text>' +
+        '<text x="96" y="216" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="700">' + escapeHtml(snap.batSoc !== null ? (Math.round(snap.batSoc) + '%') : formatPower(bat)) + '</text>' +
+        '<text x="96" y="270" text-anchor="middle" fill="#86efac" font-size="13" font-weight="600">' + escapeHtml(batIn > 0.02 ? ('Charging ' + formatPower(batIn)) : (batOut > 0.02 ? ('Discharging ' + formatPower(batOut)) : 'Standby')) + '</text>' +
+
+        // House Node (center)
+        '<circle cx="280" cy="205" r="46" fill="#181f38" stroke="' + cHouse + '" stroke-width="3.5"/>' +
+        '<text x="280" y="196" text-anchor="middle" fill="#c4b5fd" font-size="12" font-weight="700">HOUSE</text>' +
+        '<text x="280" y="218" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">' + escapeHtml(formatPower(house)) + '</text>' +
+        '<text x="280" y="272" text-anchor="middle" fill="#cbd5e1" font-size="13" font-weight="600">' + escapeHtml(snap.houseKwh !== null ? (formatKwh(snap.houseKwh) + ' today') : 'Live load') + '</text>' +
+
+        // Grid Node (right)
+        '<circle cx="464" cy="205" r="44" fill="#131c31" stroke="' + cGrid + '" stroke-width="3"/>' +
+        '<text x="464" y="195" text-anchor="middle" fill="#94a3b8" font-size="12" font-weight="700">GRID</text>' +
+        '<text x="464" y="216" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="700">' + escapeHtml(formatPower(grid)) + '</text>' +
+        '<text x="464" y="270" text-anchor="middle" fill="' + (gridIn > 0.02 ? '#fda4af' : (gridOut > 0.02 ? '#7dd3fc' : '#94a3b8')) + '" font-size="13" font-weight="600">' + escapeHtml(gridIn > 0.02 ? 'Importing' : (gridOut > 0.02 ? 'Exporting' : 'Neutral')) + '</text>' +
+      '</svg>'
+    );
+  }
+
+  function renderEnergyTab(titleEl, subEl, actionsEl, bodyEl) {
+    ensureEnergyDayStats(false);
+    var snap = getEnergySnapshot();
+
+    titleEl.textContent = 'Energy';
+    subEl.textContent = snap.selfPoweredPct !== null
+      ? ('Live power & today\u2019s totals \u00B7 ' + snap.selfPoweredPct + '% self-powered today')
+      : 'Live power flow & daily totals for solar, battery, grid, and home load';
+
+    actionsEl.innerHTML = '<button id="energy-refresh-btn" class="btn btn-dark focusable" data-focus-id="energy-refresh">Refresh Totals</button>';
+    document.getElementById('energy-refresh-btn').onclick = function () {
+      ensureEnergyDayStats(true);
+      showToast('Refreshing daily energy totals...');
+    };
+
+    if (!snap.hasEnergy) {
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No Energy Sensors Found</div><div class="empty-state-desc">Configure Home Assistant\u2019s Energy Dashboard or add solar, battery, grid, or power sensors to see live energy flow here.</div></div>';
+      return;
+    }
+
+    var solarActive = snap.solarKw !== null && snap.solarKw >= 0.02;
+    var batState = (snap.batKw !== null && snap.batKw < -0.02) ? 'CHARGING' : ((snap.batKw !== null && snap.batKw > 0.02) ? 'DISCHARGING' : 'STANDBY');
+    var gridImporting = snap.gridKw !== null && snap.gridKw > 0.02;
+    var gridExporting = snap.gridKw !== null && snap.gridKw < -0.02;
+    var gridState = gridImporting ? 'IMPORTING' : (gridExporting ? 'EXPORTING' : 'NEUTRAL');
+    var houseMode = !gridImporting ? 'SELF-POWERED' : (solarActive || batState === 'DISCHARGING' ? 'HYBRID' : 'ON GRID');
+    var socPct = snap.batSoc !== null ? Math.max(0, Math.min(100, Math.round(snap.batSoc))) : null;
+
+    var html = '<div class="energy-kpi-row">';
+
+    // 1. Solar Card
+    html +=
+      '<button class="energy-kpi-card focusable' + (solarActive ? ' is-solar' : '') + '" data-focus-id="energy-solar">' +
+        '<div>' +
+          '<div class="energy-kpi-top">' +
+            '<div class="energy-kpi-icon solar"><i class="mdi mdi-solar-power-variant"></i></div>' +
+            '<div class="tile-state-pill">' + (solarActive ? 'GENERATING' : 'IDLE') + '</div>' +
+          '</div>' +
+          '<div class="energy-kpi-label">Solar</div>' +
+          '<div class="energy-kpi-now">' + escapeHtml(formatPower(snap.solarKw)) + '</div>' +
+          (snap.forecastTomorrow !== null ? '<div class="energy-kpi-sub">Tomorrow est: ' + escapeHtml(formatKwh(snap.forecastTomorrow)) + '</div>' : '') +
+        '</div>' +
+        '<div class="energy-kpi-day"><span>Today</span><strong>' + escapeHtml(formatKwh(snap.solarKwh)) + '</strong></div>' +
+      '</button>';
+
+    // 2. Battery Card
+    html +=
+      '<button class="energy-kpi-card focusable' + (socPct !== null ? ' is-battery' : '') + '" data-focus-id="energy-battery">' +
+        '<div>' +
+          '<div class="energy-kpi-top">' +
+            '<div class="energy-kpi-icon battery"><i class="mdi mdi-battery-charging-80"></i></div>' +
+            '<div class="tile-state-pill">' + batState + '</div>' +
+          '</div>' +
+          '<div class="energy-kpi-label">Battery' + (socPct !== null ? (' \u00B7 ' + socPct + '%') : '') + '</div>' +
+          '<div class="energy-kpi-now">' + escapeHtml(formatPower(snap.batKw)) + '</div>' +
+          (socPct !== null ? '<div class="energy-soc-track"><div class="energy-soc-fill" style="width:' + socPct + '%;"></div></div>' : '') +
+          (snap.batReserve !== null ? '<div class="energy-kpi-sub">Reserve: ' + Math.round(snap.batReserve) + '%</div>' : '') +
+        '</div>' +
+        '<div class="energy-kpi-day"><span>In <strong>' + escapeHtml(formatKwh(snap.batInKwh)) + '</strong></span><span>Out <strong>' + escapeHtml(formatKwh(snap.batOutKwh)) + '</strong></span></div>' +
+      '</button>';
+
+    // 3. Grid Card
+    html +=
+      '<button class="energy-kpi-card focusable' + (gridImporting ? ' is-grid-import' : (gridExporting ? ' is-grid-export' : '')) + '" data-focus-id="energy-grid">' +
+        '<div>' +
+          '<div class="energy-kpi-top">' +
+            '<div class="energy-kpi-icon ' + (gridImporting ? 'grid-in' : 'grid-out') + '"><i class="mdi mdi-transmission-tower"></i></div>' +
+            '<div class="tile-state-pill">' + gridState + '</div>' +
+          '</div>' +
+          '<div class="energy-kpi-label">Grid</div>' +
+          '<div class="energy-kpi-now">' + escapeHtml(formatPower(snap.gridKw)) + '</div>' +
+          ((snap.gridInKwh !== null && snap.gridOutKwh !== null)
+            ? '<div class="energy-kpi-sub">Net today: ' + ((snap.gridInKwh - snap.gridOutKwh) >= 0 ? '+' : '') + (snap.gridInKwh - snap.gridOutKwh).toFixed(1) + ' kWh</div>'
+            : '') +
+        '</div>' +
+        '<div class="energy-kpi-day"><span>In <strong>' + escapeHtml(formatKwh(snap.gridInKwh)) + '</strong></span><span>Out <strong>' + escapeHtml(formatKwh(snap.gridOutKwh)) + '</strong></span></div>' +
+      '</button>';
+
+    // 4. House Load Card
+    html +=
+      '<button class="energy-kpi-card focusable is-house" data-focus-id="energy-house">' +
+        '<div>' +
+          '<div class="energy-kpi-top">' +
+            '<div class="energy-kpi-icon house"><i class="mdi mdi-home-lightning-bolt"></i></div>' +
+            '<div class="tile-state-pill">' + houseMode + '</div>' +
+          '</div>' +
+          '<div class="energy-kpi-label">House Load</div>' +
+          '<div class="energy-kpi-now">' + escapeHtml(formatPower(snap.houseKw)) + '</div>' +
+          (snap.selfPoweredPct !== null ? '<div class="energy-kpi-sub">Self-powered today: ' + snap.selfPoweredPct + '%</div>' : '') +
+        '</div>' +
+        '<div class="energy-kpi-day"><span>Today</span><strong>' + escapeHtml(formatKwh(snap.houseKwh)) + '</strong></div>' +
+      '</button>';
+
+    html += '</div>';
+
+    // Bottom 2-column panel: Live Power Flow SVG + Today's Breakdown Bars
+    var barRows = [
+      { label: 'Solar Generated', val: snap.solarKwh, cls: 'solar' },
+      { label: 'House Consumed', val: snap.houseKwh, cls: 'house' },
+      { label: 'Grid Imported', val: snap.gridInKwh, cls: 'grid-in' },
+      { label: 'Grid Exported', val: snap.gridOutKwh, cls: 'grid-out' },
+      { label: 'Battery Charged', val: snap.batInKwh, cls: 'bat-in' },
+      { label: 'Battery Discharged', val: snap.batOutKwh, cls: 'bat-out' }
+    ];
+    var maxKwh = 1;
+    for (var b = 0; b < barRows.length; b++) {
+      if (barRows[b].val !== null && barRows[b].val > maxKwh) { maxKwh = barRows[b].val; }
+    }
+    var barsHtml = '<div class="energy-bar-list">';
+    for (var bi = 0; bi < barRows.length; bi++) {
+      var row = barRows[bi];
+      var pct = row.val !== null ? Math.min(100, Math.round((row.val / maxKwh) * 100)) : 0;
+      barsHtml +=
+        '<div class="energy-bar-item">' +
+          '<div class="energy-bar-head"><span class="energy-bar-name">' + row.label + '</span><span class="energy-bar-val">' + escapeHtml(formatKwh(row.val)) + '</span></div>' +
+          '<div class="energy-bar-track"><div class="energy-bar-fill ' + row.cls + '" style="width:' + pct + '%;"></div></div>' +
+        '</div>';
+    }
+    barsHtml += '</div>';
+
+    html +=
+      '<div class="energy-lower-row">' +
+        '<div class="energy-panel">' +
+          '<div class="energy-panel-head">' +
+            '<div class="energy-panel-title">Live Power Flow</div>' +
+            '<div class="energy-panel-badge">REAL-TIME</div>' +
+          '</div>' +
+          '<div class="energy-flow-svg-wrap">' + buildEnergyFlowSvg(snap) + '</div>' +
+        '</div>' +
+        '<div class="energy-panel">' +
+          '<div class="energy-panel-head">' +
+            '<div class="energy-panel-title">Today\u2019s Totals (kWh)</div>' +
+            (snap.selfPoweredPct !== null ? '<div class="energy-panel-badge">' + snap.selfPoweredPct + '% SELF-POWERED</div>' : '') +
+          '</div>' +
+          barsHtml +
+        '</div>' +
+      '</div>';
+
+    bodyEl.innerHTML = html;
   }
 
   /* ==================== CAMERAS ==================== */

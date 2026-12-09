@@ -2518,3 +2518,263 @@ button, input {
   min-width: 140px;
   margin-left: 14px;
 }
+
+
+/* ==================== ENERGY DASHBOARD ==================== */
+.energy-kpi-row {
+  display: -webkit-flex;
+  display: flex;
+  margin-left: -10px;
+  margin-right: -10px;
+  margin-bottom: 24px;
+}
+
+.energy-kpi-card {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 0 10px;
+  padding: 22px 24px;
+  border-radius: 22px;
+  background: -webkit-linear-gradient(155deg, rgba(24, 34, 56, 0.90) 0%, rgba(13, 20, 35, 0.96) 100%);
+  background: linear-gradient(155deg, rgba(24, 34, 56, 0.90) 0%, rgba(13, 20, 35, 0.96) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  text-align: left;
+  color: #f8fafc;
+  cursor: pointer;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  min-height: 228px;
+}
+
+.energy-kpi-card.focused {
+  border-color: #38bdf8;
+  box-shadow: 0 0 24px rgba(56, 189, 248, 0.42);
+}
+
+.energy-kpi-card.is-solar {
+  background: -webkit-linear-gradient(155deg, rgba(64, 46, 18, 0.90) 0%, rgba(16, 21, 34, 0.96) 100%);
+  background: linear-gradient(155deg, rgba(64, 46, 18, 0.90) 0%, rgba(16, 21, 34, 0.96) 100%);
+  border-color: rgba(251, 191, 36, 0.38);
+}
+
+.energy-kpi-card.is-battery {
+  background: -webkit-linear-gradient(155deg, rgba(16, 52, 38, 0.90) 0%, rgba(13, 22, 34, 0.96) 100%);
+  background: linear-gradient(155deg, rgba(16, 52, 38, 0.90) 0%, rgba(13, 22, 34, 0.96) 100%);
+  border-color: rgba(74, 222, 128, 0.36);
+}
+
+.energy-kpi-card.is-grid-import {
+  background: -webkit-linear-gradient(155deg, rgba(68, 22, 38, 0.90) 0%, rgba(16, 20, 34, 0.96) 100%);
+  background: linear-gradient(155deg, rgba(68, 22, 38, 0.90) 0%, rgba(16, 20, 34, 0.96) 100%);
+  border-color: rgba(251, 113, 133, 0.38);
+}
+
+.energy-kpi-card.is-grid-export {
+  background: -webkit-linear-gradient(155deg, rgba(14, 46, 68, 0.90) 0%, rgba(13, 21, 35, 0.96) 100%);
+  background: linear-gradient(155deg, rgba(14, 46, 68, 0.90) 0%, rgba(13, 21, 35, 0.96) 100%);
+  border-color: rgba(56, 189, 248, 0.40);
+}
+
+.energy-kpi-card.is-house {
+  background: -webkit-linear-gradient(155deg, rgba(44, 30, 72, 0.90) 0%, rgba(15, 20, 36, 0.96) 100%);
+  background: linear-gradient(155deg, rgba(44, 30, 72, 0.90) 0%, rgba(15, 20, 36, 0.96) 100%);
+  border-color: rgba(167, 139, 250, 0.38);
+}
+
+.energy-kpi-top {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.energy-kpi-icon {
+  width: 50px;
+  height: 50px;
+  border-radius: 15px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  font-size: 28px;
+}
+
+.energy-kpi-icon.solar { background-color: rgba(251, 191, 36, 0.22); color: #fbbf24; }
+.energy-kpi-icon.battery { background-color: rgba(74, 222, 128, 0.22); color: #4ade80; }
+.energy-kpi-icon.grid-in { background-color: rgba(251, 113, 133, 0.22); color: #fb7185; }
+.energy-kpi-icon.grid-out { background-color: rgba(56, 189, 248, 0.22); color: #38bdf8; }
+.energy-kpi-icon.house { background-color: rgba(167, 139, 250, 0.22); color: #c4b5fd; }
+
+.energy-kpi-label {
+  font-size: 16px;
+  font-weight: 600;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+}
+
+.energy-kpi-now {
+  font-size: 44px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.1;
+  margin-top: 4px;
+}
+
+.energy-kpi-sub {
+  font-size: 16px;
+  color: #cbd5e1;
+  margin-top: 8px;
+}
+
+.energy-kpi-day {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 16px;
+  color: #cbd5e1;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+}
+
+.energy-kpi-day strong {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.energy-soc-track {
+  width: 100%;
+  height: 8px;
+  background-color: rgba(255, 255, 255, 0.10);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.energy-soc-fill {
+  height: 100%;
+  background: -webkit-linear-gradient(left, #16a34a 0%, #4ade80 100%);
+  background: linear-gradient(90deg, #16a34a 0%, #4ade80 100%);
+  border-radius: 4px;
+}
+
+.energy-lower-row {
+  display: -webkit-flex;
+  display: flex;
+  margin-left: -10px;
+  margin-right: -10px;
+}
+
+.energy-panel {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 0 10px 20px 10px;
+  padding: 24px 28px;
+  border-radius: 22px;
+  background: -webkit-linear-gradient(155deg, rgba(22, 32, 54, 0.88) 0%, rgba(13, 20, 35, 0.95) 100%);
+  background: linear-gradient(155deg, rgba(22, 32, 54, 0.88) 0%, rgba(13, 20, 35, 0.95) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.34);
+}
+
+.energy-panel-head {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.energy-panel-title {
+  font-size: 21px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.energy-panel-badge {
+  padding: 5px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  background-color: rgba(74, 222, 128, 0.18);
+  color: #86efac;
+}
+
+.energy-flow-svg-wrap {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+}
+
+.energy-bar-list {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+}
+
+.energy-bar-item {
+  margin-bottom: 16px;
+}
+
+.energy-bar-item:last-child {
+  margin-bottom: 0;
+}
+
+.energy-bar-head {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  font-size: 17px;
+  margin-bottom: 7px;
+}
+
+.energy-bar-name {
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.energy-bar-val {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.energy-bar-track {
+  width: 100%;
+  height: 11px;
+  background-color: rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.energy-bar-fill {
+  height: 100%;
+  border-radius: 6px;
+}
+
+.energy-bar-fill.solar { background-color: #fbbf24; }
+.energy-bar-fill.house { background-color: #a78bfa; }
+.energy-bar-fill.grid-in { background-color: #fb7185; }
+.energy-bar-fill.grid-out { background-color: #38bdf8; }
+.energy-bar-fill.bat-in { background-color: #4ade80; }
+.energy-bar-fill.bat-out { background-color: #2dd4bf; }

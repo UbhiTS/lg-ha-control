@@ -84,6 +84,24 @@
       'cover.demo_garage_small': 'mdi:garage'
     };
     this.states = {};
+    this.energyPrefs = {
+      energy_sources: [
+        {
+          type: 'solar',
+          stat_energy_from: 'sensor.demo_energy_solar_export'
+        },
+        {
+          type: 'grid',
+          stat_energy_from: 'sensor.demo_energy_grid_import',
+          stat_energy_to: 'sensor.demo_energy_grid_export'
+        },
+        {
+          type: 'battery',
+          stat_energy_from: 'sensor.demo_energy_battery_export',
+          stat_energy_to: 'sensor.demo_energy_battery_import'
+        }
+      ]
+    };
     this.notifications = {
       demo_welcome: {
         notification_id: 'demo_welcome',
@@ -237,6 +255,27 @@
       battery_level: 94,
       fan_speed: 'Balanced'
     }, 'living_room');
+
+    // Energy (Solar, Battery, Grid, House Load)
+    this.devices.demo_gateway = { id: 'demo_gateway', name: 'Home Energy Gateway', area_id: 'garage' };
+    var energyDefs = [
+      ['sensor.demo_energy_solar_power', '4.62', { friendly_name: 'Solar Power', unit_of_measurement: 'kW', device_class: 'power' }],
+      ['sensor.demo_energy_battery_power', '-1.42', { friendly_name: 'Battery Power', unit_of_measurement: 'kW', device_class: 'power' }],
+      ['sensor.demo_energy_grid_power', '-0.85', { friendly_name: 'Grid Power', unit_of_measurement: 'kW', device_class: 'power' }],
+      ['sensor.demo_energy_load_power', '2.35', { friendly_name: 'House Load Power', unit_of_measurement: 'kW', device_class: 'power' }],
+      ['sensor.demo_energy_battery_charge', '86', { friendly_name: 'Home Battery Charge', unit_of_measurement: '%', device_class: 'battery' }],
+      ['sensor.demo_energy_backup_reserve', '20', { friendly_name: 'Backup Reserve', unit_of_measurement: '%' }],
+      ['sensor.demo_energy_solar_export', '12424.8', { friendly_name: 'Solar Total', unit_of_measurement: 'kWh', device_class: 'energy', state_class: 'total_increasing' }],
+      ['sensor.demo_energy_grid_import', '4104.2', { friendly_name: 'Grid Import', unit_of_measurement: 'kWh', device_class: 'energy', state_class: 'total_increasing' }],
+      ['sensor.demo_energy_grid_export', '6209.5', { friendly_name: 'Grid Export', unit_of_measurement: 'kWh', device_class: 'energy', state_class: 'total_increasing' }],
+      ['sensor.demo_energy_battery_import', '2106.2', { friendly_name: 'Battery Charged', unit_of_measurement: 'kWh', device_class: 'energy', state_class: 'total_increasing' }],
+      ['sensor.demo_energy_battery_export', '1903.1', { friendly_name: 'Battery Discharged', unit_of_measurement: 'kWh', device_class: 'energy', state_class: 'total_increasing' }]
+    ];
+    for (var ei = 0; ei < energyDefs.length; ei++) {
+      var ed = energyDefs[ei];
+      this.states[ed[0]] = { entity_id: ed[0], state: ed[1], attributes: ed[2] };
+      this.entities[ed[0]] = { entity_id: ed[0], area_id: 'garage', device_id: 'demo_gateway', disabled_by: null, hidden_by: null };
+    }
   };
 
   DemoHAClient.prototype.connect = function () {
@@ -292,6 +331,17 @@
     var attrs = st ? (st.attributes || {}) : {};
     var dataUrl = makeDemoCamSvg(attrs.friendly_name || eid, attrs.demo_accent || '#38bdf8', attrs.demo_scene || 'front');
     if (cb) { cb(null, dataUrl); }
+  };
+
+  DemoHAClient.prototype.getEnergyDayStats = function (statIds, cb) {
+    var mock = {
+      'sensor.demo_energy_solar_export': [{ state: 12424.8, change: 24.8 }],
+      'sensor.demo_energy_grid_import': [{ state: 4104.2, change: 4.2 }],
+      'sensor.demo_energy_grid_export': [{ state: 6209.5, change: 9.5 }],
+      'sensor.demo_energy_battery_import': [{ state: 2106.2, change: 6.2 }],
+      'sensor.demo_energy_battery_export': [{ state: 1903.1, change: 3.1 }]
+    };
+    if (cb) { cb(null, mock); }
   };
 
   DemoHAClient.prototype.getCameraStreamUrl = function (entityId, cb) {

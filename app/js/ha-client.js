@@ -27,6 +27,7 @@
     this.devices = {};       // device_id -> { area_id, name }
     this.entities = {};      // entity_id -> { area_id, device_id, disabled_by, hidden_by }
     this.dashboardIcons = {}; // entity_id -> 'mdi:...' discovered from Lovelace dashboards
+    this.energyPrefs = null;  // HA Energy Dashboard preferences (energy/get_prefs)
     this.notifications = {}; // notification_id -> { notification_id, title, message, created_at }
 
     this.connected = false;
@@ -337,7 +338,7 @@
 
   HAClient.prototype._bootstrap = function () {
     var self = this;
-    var remaining = 5;
+    var remaining = 6;
 
     function doneOne() {
       remaining--;
@@ -393,6 +394,12 @@
 
     // 5. Lovelace dashboard card icons (100% generic across any HA dashboard)
     this._loadDashboardIcons(doneOne);
+
+    // 6. Home Assistant Energy Dashboard preferences (100% generic across any HA energy setup)
+    this.sendCommand({ type: 'energy/get_prefs' }, function (err, result) {
+      self.energyPrefs = (!err && result && result.energy_sources) ? result : null;
+      doneOne();
+    });
   };
 
   HAClient.prototype._loadDashboardIcons = function (done) {
@@ -596,6 +603,27 @@
         callback(err || { message: 'Could not sign path' }, null);
       } else {
         callback(null, self.haUrl + res.path);
+      }
+    });
+  };
+
+  HAClient.prototype.getEnergyDayStats = function (statIds, callback) {
+    if (!statIds || !statIds.length) {
+      if (callback) { callback(null, {}); }
+      return;
+    }
+    var startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    this.sendCommand({
+      type: 'recorder/statistics_during_period',
+      start_time: startOfDay.toISOString(),
+      statistic_ids: statIds,
+      period: 'day',
+      units: { energy: 'kWh' },
+      types: ['change', 'state']
+    }, function (err, result) {
+      if (callback) {
+        callback(err, (!err && result) ? result : {});
       }
     });
   };
