@@ -1,11 +1,19 @@
 /*
- * Pure ES5 Spatial D-Pad & LG Magic Remote Navigation Manager
- * Compatible with LG webOS 3.5 (Chromium 38)
+ * Pure ES5 TV-Grade Spatial D-Pad & LG Magic Remote Navigation Manager
+ * Compatible with LG webOS 3.5 (Chromium 38) and all modern browsers.
+ *
+ * Features:
+ * - Zone-aware transitions (Sidebar <-> Filter Bar / Header / Scrollable Content)
+ * - Strict edge-to-edge + perpendicular-overlap-first spatial scoring
+ * - Scroll-clipping visibility checks (never focuses elements scrolled behind headers)
+ * - Virtual-keyboard-safe hover (never blurs an active <input> on Magic Remote movement)
+ * - Full-card focus forwarding (.tile-card.card-focused / .routine-card.card-focused)
  */
 (function (global) {
   'use strict';
 
   var currentEl = null;
+  var lastContentEl = null;
   var scopeRoot = document;
   var onBackHandler = null;
   var onColorKeyHandler = null;
@@ -25,8 +33,21 @@
     return rect.width > 0 && rect.height > 0;
   }
 
-  function getFocusables() {
-    var root = scopeRoot || document;
+  function isInScrollView(el) {
+    var scrollContainer = document.getElementById('content-scroll');
+    if (scrollContainer && scrollContainer.contains(el)) {
+      var cRect = scrollContainer.getBoundingClientRect();
+      var eRect = el.getBoundingClientRect();
+      // Must have at least 4px inside the visible scroll viewport (prevents jumping to cards clipped behind the header)
+      if (eRect.bottom <= cRect.top + 4 || eRect.top >= cRect.bottom - 4) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function getFocusables(rootEl) {
+    var root = rootEl || scopeRoot || document;
     var nodes = root.querySelectorAll('.focusable');
     var list = [];
     for (var i = 0; i < nodes.length; i++) {
@@ -90,6 +111,10 @@
     if (currentEl.className.indexOf('focused') === -1) {
       currentEl.className = (currentEl.className + ' focused').trim();
     }
+    var mainEl = document.getElementById('main');
+    if (mainEl && mainEl.contains(currentEl) && (!scopeRoot || scopeRoot === document)) {
+      lastContentEl = currentEl;
+    }
     setParentCardFocus(currentEl, true);
     if (onFocusChangeHandler) {
       onFocusChangeHandler(currentEl);
@@ -129,61 +154,268 @@
     }
   }
 
+  function rangeOverlap(a1, a2, b1, b2) {
+    var start = a1 > b1 ? a1 : b1;
+    var end = a2 < b2 ? a2 : b2;
+    return end - start;
+  }
+
+  function findBestCandidate(fromEl, candidates, direction) {
+    var rect = fromEl.getBoundingClientRect();
+    var cx = rect.left + rect.width / 2;
+    var cy = rect.top + rect.height / 2;
+
+    var bestAligned = null;
+    var bestAlignedScore = Infinity;
+    var bestFallback = null;
+    var bestFallbackScore = Infinity;
+
+    for (var i = 0; i < candidates.length; i++) {
+      var cand = candidates[i];
+      if (cand === fromEl) { continue; }
+      var r = cand.getBoundingClientRect();
+
+      // Skip elements that are strictly overlaid inside fromEl (e.g., floating star inside camera thumb)
+      var strictlyInside = (r.left >= rect.left - 2 && r.right <= rect.right + 2 &&
+                            r.top >= rect.top - 2 && r.bottom <= rect.bottom + 2);
+      if (strictlyInside) { continue; }
+
+      var tx = r.left + r.width / 2;
+      var ty = r.top + r.height / 2;
+
+      var edgeGap = 0;
+      var perpOverlap = 0;
+      var perpDist = 0;
+      var centerDist = 0;
+
+      if (direction === 'right') {
+        // Must genuinely lie to the right of fromEl's right edge (with small tolerance for borders/overlap)
+        if (r.left < rect.right - 8) { continue; }
+        edgeGap = Math.max(0, r.left - rect.right);
+        perpOverlap = rangeOverlap(rect.top, rect.bottom, r.top, r.bottom);
+        perpDist = perpOverlap > 0 ? 0 : Math.min(Math.abs(r.top - rect.bottom), Math.abs(rect.top - r.bottom));
+        centerDist = Math.abs(ty - cy);
+      } else if (direction === 'left') {
+        if (r.right > rect.left + 8) { continue; }
+        edgeGap = Math.max(0, rect.left - r.right);
+        perpOverlap = rangeOverlap(rect.top, rect.bottom, r.top, r.bottom);
+        perpDist = perpOverlap > 0 ? 0 : Math.min(Math.abs(r.top - rect.bottom), Math.abs(rect.top - r.bottom));
+        centerDist = Math.abs(ty - cy);
+      } else if (direction === 'down') {
+        if (r.top < rect.bottom - 8) { continue; }
+        edgeGap = Math.max(0, r.top - rect.bottom);
+        perpOverlap = rangeOverlap(rect.left, rect.right, r.left, r.right);
+        perpDist = perpOverlap > 0 ? 0 : Math.min(Math.abs(r.left - rect.right), Math.abs(rect.left - r.right));
+        centerDist = Math.abs(tx - cx);
+      } else if (direction === 'up') {
+        if (r.bottom > rect.top + 8) { continue; }
+        edgeGap = Math.max(0, rect.top - r.bottom);
+        perpOverlap = rangeOverlap(rect.left, rect.right, r.left, r.right);
+        perpDist = perpOverlap > 0 ? 0 : Math.min(Math.abs(r.left - rect.right), Math.abs(rect.left - r.right));
+        centerDist = Math.abs(tx - cx);
+      }
+
+      if (perpOverlap > 4) {
+        // Pass 1 (Aligned Band): directly in the same visual row (left/right) or column (up/down)
+        // Strongly prioritize shortest edge gap, with center alignment as tie-breaker
+        var alignedScore = edgeGap * 4 + centerDist * 0.45;
+        if (alignedScore < bestAlignedScore) {
+          bestAlignedScore = alignedScore;
+          bestAligned = cand;
+        }
+      } else {
+        // Pass 2 (Cone Fallback): closest in the requested half-plane when nothing is directly aligned
+        var fallbackScore = edgeGap + perpDist * 3.2 + centerDist * 0.3;
+        if (fallbackScore < bestFallbackScore) {
+          bestFallbackScore = fallbackScore;
+          bestFallback = cand;
+        }
+      }
+    }
+
+    return bestAligned || bestFallback;
+  }
+
+  function focusActiveSidebarItem() {
+    var sidebar = document.getElementById('sidebar');
+    if (!sidebar) { return false; }
+    var activeItem = sidebar.querySelector('.nav-item.active.focusable');
+    if (activeItem && isVisible(activeItem)) {
+      return setFocus(activeItem, false);
+    }
+    var sbList = getFocusables(sidebar);
+    if (sbList.length > 0) {
+      return setFocus(sbList[0], false);
+    }
+    return false;
+  }
+
   function move(direction) {
     ensureFocus();
     if (!currentEl) {
       return;
     }
-    var list = getFocusables();
-    var rect = currentEl.getBoundingClientRect();
-    var cx = rect.left + rect.width / 2;
-    var cy = rect.top + rect.height / 2;
 
-    var best = null;
-    var bestScore = Infinity;
+    var isScopedModal = scopeRoot && scopeRoot !== document;
 
-    for (var i = 0; i < list.length; i++) {
-      var cand = list[i];
-      if (cand === currentEl) {
-        continue;
+    // 1. Inside any modal (Detail, Camera, Exit): strictly edge-to-edge within modal scope
+    if (isScopedModal) {
+      var modalList = getFocusables(scopeRoot);
+      var modalBest = findBestCandidate(currentEl, modalList, direction);
+      if (modalBest) { setFocus(modalBest, false); }
+      return;
+    }
+
+    var sidebar = document.getElementById('sidebar');
+    var mainEl = document.getElementById('main');
+    var filterBar = document.getElementById('filter-bar');
+    var scrollContainer = document.getElementById('content-scroll');
+    var inSidebar = !!(sidebar && sidebar.contains(currentEl));
+    var inFilterBar = !!(filterBar && filterBar.contains(currentEl));
+    var inScroll = !!(scrollContainer && scrollContainer.contains(currentEl));
+
+    // 2. Sidebar zone rules: UP/DOWN stays inside sidebar, LEFT stops, RIGHT enters main cleanly
+    if (inSidebar) {
+      if (direction === 'left') { return; }
+      if (direction === 'up' || direction === 'down') {
+        var sbItems = getFocusables(sidebar);
+        var sbNext = findBestCandidate(currentEl, sbItems, direction);
+        if (sbNext) { setFocus(sbNext, false); }
+        return;
       }
-      var r = cand.getBoundingClientRect();
-      var tx = r.left + r.width / 2;
-      var ty = r.top + r.height / 2;
-      var dx = tx - cx;
-      var dy = ty - cy;
-
-      var primary = 0;
-      var secondary = 0;
-
       if (direction === 'right') {
-        if (dx <= 6) { continue; }
-        primary = dx;
-        secondary = Math.abs(dy);
-      } else if (direction === 'left') {
-        if (dx >= -6) { continue; }
-        primary = -dx;
-        secondary = Math.abs(dy);
-      } else if (direction === 'down') {
-        if (dy <= 6) { continue; }
-        primary = dy;
-        secondary = Math.abs(dx);
-      } else if (direction === 'up') {
-        if (dy >= -6) { continue; }
-        primary = -dy;
-        secondary = Math.abs(dx);
-      }
-
-      // Favor elements aligned on the same axis
-      var score = primary + secondary * 2.4;
-      if (score < bestScore) {
-        bestScore = score;
-        best = cand;
+        // Restore last focused element in main if still visible on screen
+        if (lastContentEl && mainEl && mainEl.contains(lastContentEl) && isVisible(lastContentEl) && isInScrollView(lastContentEl)) {
+          setFocus(lastContentEl, false);
+          return;
+        }
+        // Otherwise pick the active filter pill or top-left visible item in content
+        if (filterBar && isVisible(filterBar)) {
+          var activePill = filterBar.querySelector('.filter-pill.active.focusable');
+          if (activePill && isVisible(activePill)) {
+            setFocus(activePill, false);
+            return;
+          }
+        }
+        var mainVisible = [];
+        var allMain = getFocusables(mainEl);
+        for (var m = 0; m < allMain.length; m++) {
+          if (isInScrollView(allMain[m])) { mainVisible.push(allMain[m]); }
+        }
+        var target = findBestCandidate(currentEl, mainVisible, 'right');
+        if (target) { setFocus(target, false); }
+        else if (mainVisible.length > 0) { setFocus(mainVisible[0], false); }
+        return;
       }
     }
 
+    // 3. Filter bar zone rules: LEFT/RIGHT stays in filter bar (LEFT on first pill -> sidebar)
+    if (inFilterBar) {
+      var pills = getFocusables(filterBar);
+      if (direction === 'left' || direction === 'right') {
+        var pNext = findBestCandidate(currentEl, pills, direction);
+        if (pNext) {
+          setFocus(pNext, false);
+          return;
+        }
+        if (direction === 'left') {
+          focusActiveSidebarItem();
+        }
+        return;
+      }
+      if (direction === 'down') {
+        var scList = getFocusables(scrollContainer);
+        var scVis = [];
+        for (var sv = 0; sv < scList.length; sv++) {
+          if (isInScrollView(scList[sv])) { scVis.push(scList[sv]); }
+        }
+        var dTarget = findBestCandidate(currentEl, scVis.length > 0 ? scVis : scList, 'down');
+        if (dTarget) { setFocus(dTarget, false); }
+        return;
+      }
+      if (direction === 'up') {
+        var headerEl = document.querySelector('.main-header');
+        var hdrList = headerEl ? getFocusables(headerEl) : [];
+        var uTarget = findBestCandidate(currentEl, hdrList, 'up');
+        if (uTarget) { setFocus(uTarget, false); }
+        return;
+      }
+    }
+
+    // 4. Main Content & Header zone rules
+    var mainCandidates = [];
+    var allMainNodes = getFocusables(mainEl || document);
+    for (var j = 0; j < allMainNodes.length; j++) {
+      var node = allMainNodes[j];
+      // For UP/DOWN inside content-scroll, allow offscreen scroll targets below/above ONLY in the direction of travel,
+      // while blocking elements scrolled behind the top header when trying to go LEFT/RIGHT!
+      if (scrollContainer && scrollContainer.contains(node)) {
+        if (direction === 'left' || direction === 'right') {
+          if (!isInScrollView(node)) { continue; }
+        } else if (direction === 'up' && inScroll) {
+          // Allow scrolling up to cards above inside content-scroll, OR filter bar/header if at top
+          var sRect = scrollContainer.getBoundingClientRect();
+          var nRect = node.getBoundingClientRect();
+          if (nRect.bottom <= sRect.top + 4 && scrollContainer.scrollTop <= 8) {
+            continue;
+          }
+        }
+      }
+      // If we are inside content-scroll and pressing LEFT/RIGHT, stay inside content-scroll (never jump up to header/filter)
+      if (inScroll && (direction === 'left' || direction === 'right')) {
+        if (!scrollContainer.contains(node)) { continue; }
+      }
+      mainCandidates.push(node);
+    }
+
+    // If inside content-scroll and pressing UP when already near the top, prefer filterBar active pill / header over clipped nodes
+    if (inScroll && direction === 'up') {
+      var curRect = currentEl.getBoundingClientRect();
+      var scRect = scrollContainer.getBoundingClientRect();
+      var aboveInScroll = [];
+      for (var k = 0; k < mainCandidates.length; k++) {
+        if (scrollContainer.contains(mainCandidates[k])) {
+          var kr = mainCandidates[k].getBoundingClientRect();
+          if (kr.bottom <= curRect.top + 8) {
+            aboveInScroll.push(mainCandidates[k]);
+          }
+        }
+      }
+      if (aboveInScroll.length > 0) {
+        var nextInScroll = findBestCandidate(currentEl, aboveInScroll, 'up');
+        if (nextInScroll) {
+          setFocus(nextInScroll, false);
+          return;
+        }
+      }
+      // Nothing above inside content-scroll -> jump cleanly to active filter pill or header button
+      if (filterBar && isVisible(filterBar)) {
+        var fPills = getFocusables(filterBar);
+        var fBest = findBestCandidate(currentEl, fPills, 'up');
+        if (fBest) { setFocus(fBest, false); return; }
+      }
+      var hdr = document.querySelector('.main-header');
+      if (hdr) {
+        var hList = getFocusables(hdr);
+        var hBest = findBestCandidate(currentEl, hList, 'up');
+        if (hBest) { setFocus(hBest, false); return; }
+      }
+      // If scrollTop > 0 and nothing focused, scroll up gently
+      if (scrollContainer.scrollTop > 0 && curRect.top < scRect.top + 60) {
+        scrollContainer.scrollTop = 0;
+      }
+      return;
+    }
+
+    var best = findBestCandidate(currentEl, mainCandidates, direction);
     if (best) {
       setFocus(best, false);
+      return;
+    }
+
+    // If pressing LEFT from the leftmost element in Main Content / Header -> cleanly move to active Sidebar item!
+    if (direction === 'left') {
+      focusActiveSidebarItem();
     }
   }
 
