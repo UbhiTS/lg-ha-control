@@ -628,6 +628,46 @@
     });
   };
 
+  HAClient.prototype.getWeatherForecasts = function (entityId, callback) {
+    if (!entityId) {
+      if (callback) { callback(null, { daily: [], hourly: [] }); }
+      return;
+    }
+    var self = this;
+    var out = { daily: [], hourly: [] };
+    var remaining = 2;
+
+    function doneOne() {
+      remaining--;
+      if (remaining <= 0) {
+        if (out.daily.length === 0 && self.states && self.states[entityId] &&
+            self.states[entityId].attributes && self.states[entityId].attributes.forecast) {
+          out.daily = self.states[entityId].attributes.forecast;
+        }
+        if (callback) { callback(null, out); }
+      }
+    }
+
+    function fetchType(kind) {
+      self.sendCommand({
+        type: 'call_service',
+        domain: 'weather',
+        service: 'get_forecasts',
+        service_data: { type: kind },
+        target: { entity_id: entityId },
+        return_response: true
+      }, function (err, res) {
+        if (!err && res && res.response && res.response[entityId] && res.response[entityId].forecast) {
+          out[kind] = res.response[entityId].forecast;
+        }
+        doneOne();
+      });
+    }
+
+    fetchType('daily');
+    fetchType('hourly');
+  };
+
   HAClient.prototype.getCameraStream = function (entityId, callback) {
     var self = this;
     this.sendCommand({

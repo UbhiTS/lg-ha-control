@@ -125,8 +125,41 @@
   };
 
   DemoHAClient.prototype._seedData = function () {
-    // Weather
-    this._addEntity('weather.demo_home', 'sunny', { friendly_name: 'Home Weather', temperature: 72 }, null);
+    // Weather & Sun
+    this._addEntity('weather.demo_home', 'sunny', {
+      friendly_name: 'Home Weather',
+      temperature: 72,
+      apparent_temperature: 71,
+      temperature_unit: '\u00B0F',
+      humidity: 46,
+      wind_speed: 6.4,
+      wind_bearing: 235,
+      wind_speed_unit: 'mph',
+      pressure: 30.14,
+      pressure_unit: 'inHg',
+      visibility: 10,
+      visibility_unit: 'mi',
+      uv_index: 5
+    }, null);
+    var nowMs = new Date().getTime();
+    var riseDate = new Date(nowMs);
+    riseDate.setHours(6, 48, 0, 0);
+    var setDate = new Date(nowMs);
+    setDate.setHours(19, 24, 0, 0);
+    this._addEntity('sun.sun', 'above_horizon', {
+      friendly_name: 'Sun',
+      next_rising: riseDate.toISOString(),
+      next_setting: setDate.toISOString()
+    }, null);
+
+    // Room Climate Sensors & People
+    this._addEntity('sensor.demo_living_humidity', '45', { friendly_name: 'Living Room Humidity', device_class: 'humidity', unit_of_measurement: '%' }, 'living_room');
+    this._addEntity('sensor.demo_kitchen_temp', '72', { friendly_name: 'Kitchen Temperature', device_class: 'temperature', unit_of_measurement: '\u00B0F' }, 'kitchen');
+    this._addEntity('sensor.demo_kitchen_humidity', '48', { friendly_name: 'Kitchen Humidity', device_class: 'humidity', unit_of_measurement: '%' }, 'kitchen');
+    this._addEntity('sensor.demo_bedroom_humidity', '44', { friendly_name: 'Master Bedroom Humidity', device_class: 'humidity', unit_of_measurement: '%' }, 'master_bedroom');
+    this._addEntity('sensor.demo_garage_temp', '66', { friendly_name: 'Garage Temperature', device_class: 'temperature', unit_of_measurement: '\u00B0F' }, 'garage');
+    this._addEntity('person.demo_alex', 'home', { friendly_name: 'Alex' }, null);
+    this._addEntity('person.demo_sam', 'home', { friendly_name: 'Sam' }, null);
 
     // Lights
     this._addEntity('light.demo_living_room', 'on', {
@@ -342,6 +375,43 @@
       'sensor.demo_energy_battery_export': [{ state: 1903.1, change: 3.1 }]
     };
     if (cb) { cb(null, mock); }
+  };
+
+  DemoHAClient.prototype.getWeatherForecasts = function (entityId, cb) {
+    var now = new Date();
+    var hourly = [];
+    var hConds = ['sunny', 'sunny', 'partlycloudy', 'partlycloudy', 'cloudy', 'clear-night', 'clear-night', 'clear-night', 'partlycloudy', 'sunny'];
+    var hTemps = [72, 74, 73, 71, 68, 64, 61, 59, 60, 64];
+    var hRain = [0, 0, 10, 15, 20, 10, 5, 0, 0, 0];
+    for (var h = 0; h < hTemps.length; h++) {
+      var hd = new Date(now.getTime() + (h + 1) * 3600000);
+      hourly.push({
+        datetime: hd.toISOString(),
+        condition: hConds[h],
+        temperature: hTemps[h],
+        precipitation_probability: hRain[h]
+      });
+    }
+    var daily = [];
+    var dSpecs = [
+      { cond: 'sunny', hi: 75, lo: 56, rain: 5 },
+      { cond: 'partlycloudy', hi: 73, lo: 54, rain: 15 },
+      { cond: 'rainy', hi: 66, lo: 51, rain: 70 },
+      { cond: 'partlycloudy', hi: 70, lo: 52, rain: 20 },
+      { cond: 'sunny', hi: 76, lo: 55, rain: 0 },
+      { cond: 'sunny', hi: 78, lo: 57, rain: 0 }
+    ];
+    for (var d = 0; d < dSpecs.length; d++) {
+      var dd = new Date(now.getTime() + d * 86400000);
+      daily.push({
+        datetime: dd.toISOString(),
+        condition: dSpecs[d].cond,
+        temperature: dSpecs[d].hi,
+        templow: dSpecs[d].lo,
+        precipitation_probability: dSpecs[d].rain
+      });
+    }
+    if (cb) { cb(null, { daily: daily, hourly: hourly }); }
   };
 
   DemoHAClient.prototype.getCameraStreamUrl = function (entityId, cb) {

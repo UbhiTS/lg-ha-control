@@ -135,15 +135,40 @@ button, input {
   box-shadow: 0 0 8px rgba(239, 68, 68, 0.7);
 }
 
-/* Clock + Date + Weather Card */
+/* Clock + Date + Weather Card (clickable to open Weather & Forecast) */
 .clock-card {
+  width: 100%;
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  border: 2px solid rgba(255, 255, 255, 0.07);
   border-radius: 16px;
-  padding: 12px 12px;
-  margin-bottom: 14px;
+  padding: 11px 12px;
+  margin-bottom: 12px;
   text-align: center;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  color: inherit;
+  display: block;
+  -webkit-transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.clock-card.active {
+  background: rgba(24, 188, 242, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.clock-card.focused {
+  background: -webkit-linear-gradient(135deg, rgba(2, 132, 199, 0.58) 0%, rgba(14, 116, 144, 0.38) 100%);
+  background: linear-gradient(135deg, rgba(2, 132, 199, 0.58) 0%, rgba(14, 116, 144, 0.38) 100%);
+  border-color: #38bdf8;
+  box-shadow: 0 6px 20px rgba(24, 188, 242, 0.35);
+}
+
+.weather-pill-chevron {
+  margin-left: 6px;
+  opacity: 0.7;
+  font-size: 16px;
+  line-height: 1;
 }
 
 .clock-display {
@@ -205,7 +230,7 @@ button, input {
 
 .nav-item {
   width: 100%;
-  height: 52px;
+  height: 47px;
   border: 2px solid transparent;
   border-radius: 13px;
   background-color: transparent;
@@ -215,8 +240,8 @@ button, input {
   -webkit-align-items: center;
   align-items: center;
   padding: 0 14px;
-  margin-bottom: 6px;
-  font-size: 19px;
+  margin-bottom: 4px;
+  font-size: 18px;
   font-weight: 500;
   cursor: pointer;
   text-align: left;
@@ -312,10 +337,12 @@ button, input {
 
 .sidebar-footer {
   border-top: 1px solid rgba(255, 255, 255, 0.07);
-  padding-top: 12px;
+  padding-top: 10px;
   min-height: 44px;
   display: -webkit-flex;
   display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
   -webkit-align-items: center;
   align-items: center;
   -webkit-justify-content: center;
@@ -323,7 +350,8 @@ button, input {
 }
 
 .remote-hints {
-  font-size: 13px;
+  width: 100%;
+  font-size: 12px;
   color: #475569;
   text-align: center;
   letter-spacing: 0.3px;
@@ -2778,3 +2806,659 @@ button, input {
 .energy-bar-fill.grid-out { background-color: #38bdf8; }
 .energy-bar-fill.bat-in { background-color: #4ade80; }
 .energy-bar-fill.bat-out { background-color: #2dd4bf; }
+
+/* ==================== SIDEBAR AMBIENT BUTTON ==================== */
+.sidebar-ambient-btn {
+  -webkit-flex: 0 0 100%;
+  flex: 0 0 100%;
+  width: 100%;
+  height: 38px;
+  margin: 0 0 6px 0;
+  padding: 0 12px;
+  font-size: 15px;
+  background-color: rgba(56, 189, 248, 0.10);
+  border-color: rgba(56, 189, 248, 0.25);
+  color: #bae6fd;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+}
+
+.sidebar-ambient-btn .mdi {
+  margin-right: 8px;
+  font-size: 18px;
+  color: #38bdf8;
+}
+
+/* ==================== ROOM CLIMATE STRIP (FEATURE #8) ==================== */
+.room-climate-section {
+  margin-bottom: 22px;
+}
+
+.room-climate-heading {
+  font-size: 15px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+  color: #94a3b8;
+  margin-bottom: 12px;
+}
+
+.room-climate-strip {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  margin: 0 -6px;
+}
+
+.room-climate-chip {
+  margin: 0 6px 10px 6px;
+  padding: 12px 18px;
+  border-radius: 16px;
+  background: -webkit-linear-gradient(155deg, rgba(24, 34, 56, 0.88) 0%, rgba(14, 21, 37, 0.95) 100%);
+  background: linear-gradient(155deg, rgba(24, 34, 56, 0.88) 0%, rgba(14, 21, 37, 0.95) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  cursor: pointer;
+  min-width: 220px;
+}
+
+.room-climate-chip.is-heating {
+  border-color: rgba(251, 146, 60, 0.42);
+}
+
+.room-climate-chip.is-cooling {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.room-climate-chip.focused {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45), 0 8px 22px rgba(24, 188, 242, 0.35);
+}
+
+.room-climate-name {
+  font-size: 17px;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin-right: 16px;
+}
+
+.room-climate-vals {
+  margin-left: auto;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.room-climate-temp {
+  font-size: 22px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.room-climate-hum {
+  font-size: 16px;
+  font-weight: 600;
+  color: #7dd3fc;
+  margin-left: 10px;
+}
+
+/* ==================== ROOMS (AREA VIEW) TAB (FEATURE #1) ==================== */
+.room-hero-bar {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  padding: 18px 24px;
+  margin-bottom: 22px;
+  border-radius: 20px;
+  background: -webkit-linear-gradient(155deg, rgba(24, 38, 66, 0.90) 0%, rgba(14, 22, 40, 0.96) 100%);
+  background: linear-gradient(155deg, rgba(24, 38, 66, 0.90) 0%, rgba(14, 22, 40, 0.96) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+}
+
+.room-hero-stats {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+}
+
+.room-hero-pill {
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 7px 14px;
+  margin-right: 12px;
+  border-radius: 14px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 17px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.room-hero-pill .mdi {
+  margin-right: 7px;
+  font-size: 20px;
+  color: #38bdf8;
+}
+
+.room-hero-pill.warm .mdi { color: #fbbf24; }
+.room-hero-pill.alert { background-color: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.35); color: #fecaca; }
+.room-hero-pill.alert .mdi { color: #fb7185; }
+
+/* ==================== WEATHER & FORECAST TAB (FEATURE #3) ==================== */
+.weather-top-row {
+  display: -webkit-flex;
+  display: flex;
+  margin: 0 -10px 20px -10px;
+}
+
+.weather-hero-card {
+  -webkit-flex: 1.15;
+  flex: 1.15;
+  margin: 0 10px;
+  padding: 26px 30px;
+  border-radius: 24px;
+  background: -webkit-linear-gradient(145deg, rgba(24, 52, 92, 0.92) 0%, rgba(13, 22, 42, 0.96) 100%);
+  background: linear-gradient(145deg, rgba(24, 52, 92, 0.92) 0%, rgba(13, 22, 42, 0.96) 100%);
+  border: 2px solid rgba(56, 189, 248, 0.30);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.weather-hero-left {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.weather-hero-icon {
+  width: 96px;
+  height: 96px;
+  border-radius: 24px;
+  background-color: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  font-size: 58px;
+  margin-right: 24px;
+}
+
+.weather-hero-icon.sunny {
+  background-color: rgba(251, 191, 36, 0.18);
+  color: #fbbf24;
+}
+
+.weather-hero-temp {
+  font-size: 72px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1;
+}
+
+.weather-hero-cond {
+  font-size: 24px;
+  font-weight: 600;
+  color: #bae6fd;
+  margin-top: 6px;
+}
+
+.weather-hero-meta {
+  font-size: 17px;
+  color: #94a3b8;
+  margin-top: 6px;
+}
+
+.weather-hero-right {
+  text-align: right;
+}
+
+.weather-hl-badge {
+  font-size: 22px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-bottom: 10px;
+}
+
+.weather-indoor-chip {
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 8px 16px;
+  border-radius: 14px;
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  font-size: 16px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.weather-indoor-chip .mdi {
+  color: #4ade80;
+  margin-right: 8px;
+  font-size: 20px;
+}
+
+.weather-metrics-panel {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 0 10px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+}
+
+.weather-metric-card {
+  width: 31%;
+  margin: 0 1.15% 12px 1.15%;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: -webkit-linear-gradient(155deg, rgba(22, 32, 54, 0.90) 0%, rgba(13, 20, 35, 0.96) 100%);
+  background: linear-gradient(155deg, rgba(22, 32, 54, 0.90) 0%, rgba(13, 20, 35, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: center;
+  justify-content: center;
+}
+
+.weather-metric-label {
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: #94a3b8;
+  margin-bottom: 6px;
+}
+
+.weather-metric-label .mdi {
+  margin-right: 5px;
+  color: #38bdf8;
+  font-size: 16px;
+}
+
+.weather-metric-val {
+  font-size: 23px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.weather-lower-row {
+  display: -webkit-flex;
+  display: flex;
+  margin: 0 -10px;
+}
+
+.weather-panel {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 0 10px 16px 10px;
+  padding: 22px 26px;
+  border-radius: 22px;
+  background: -webkit-linear-gradient(155deg, rgba(22, 32, 54, 0.88) 0%, rgba(13, 20, 35, 0.95) 100%);
+  background: linear-gradient(155deg, rgba(22, 32, 54, 0.88) 0%, rgba(13, 20, 35, 0.95) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.weather-hourly-grid {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  margin: 0 -6px;
+}
+
+.weather-hour-card {
+  width: 23%;
+  margin: 0 1% 12px 1%;
+  padding: 14px 10px;
+  border-radius: 16px;
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  text-align: center;
+}
+
+.weather-hour-time {
+  font-size: 15px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.weather-hour-icon {
+  font-size: 32px;
+  color: #38bdf8;
+  margin: 8px 0 4px 0;
+}
+
+.weather-hour-icon.sunny { color: #fbbf24; }
+
+.weather-hour-temp {
+  font-size: 22px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.weather-hour-rain {
+  font-size: 13px;
+  font-weight: 600;
+  color: #7dd3fc;
+  margin-top: 3px;
+  min-height: 18px;
+}
+
+.weather-daily-row {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 11px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.weather-daily-row:last-child {
+  border-bottom: none;
+}
+
+.weather-daily-day {
+  width: 96px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.weather-daily-icon {
+  width: 44px;
+  font-size: 28px;
+  color: #38bdf8;
+  text-align: center;
+}
+
+.weather-daily-icon.sunny { color: #fbbf24; }
+
+.weather-daily-rain {
+  width: 66px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #7dd3fc;
+  text-align: center;
+}
+
+.weather-daily-lo {
+  width: 56px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #94a3b8;
+  text-align: right;
+  margin-right: 12px;
+}
+
+.weather-temp-track {
+  -webkit-flex: 1;
+  flex: 1;
+  height: 10px;
+  border-radius: 5px;
+  background-color: rgba(255, 255, 255, 0.08);
+  position: relative;
+  overflow: hidden;
+}
+
+.weather-temp-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 5px;
+  background: -webkit-linear-gradient(left, #38bdf8 0%, #fbbf24 100%);
+  background: linear-gradient(90deg, #38bdf8 0%, #fbbf24 100%);
+}
+
+.weather-daily-hi {
+  width: 56px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffffff;
+  margin-left: 12px;
+}
+
+/* ==================== AMBIENT / WALL-DISPLAY MODE (FEATURE #5) ==================== */
+.ambient-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  z-index: 250;
+  background: -webkit-radial-gradient(50% 35%, circle, #101f3d 0%, #060b18 65%, #02050c 100%);
+  background: radial-gradient(circle at 50% 35%, #101f3d 0%, #060b18 65%, #02050c 100%);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  padding: 52px 76px 46px 76px;
+  cursor: pointer;
+}
+
+.ambient-stage {
+  width: 100%;
+  height: 100%;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  -webkit-transition: -webkit-transform 1.4s ease;
+  transition: transform 1.4s ease;
+}
+
+.ambient-top {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.ambient-brand {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  font-size: 22px;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.72);
+  letter-spacing: 0.4px;
+}
+
+.ambient-brand .mdi {
+  font-size: 28px;
+  color: #38bdf8;
+  margin-right: 12px;
+}
+
+.ambient-people {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.ambient-person-pill {
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 8px 18px;
+  margin-left: 12px;
+  border-radius: 24px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  font-size: 18px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.ambient-person-pill.is-home {
+  background-color: rgba(34, 197, 94, 0.14);
+  border-color: rgba(74, 222, 128, 0.35);
+  color: #bbf7d0;
+}
+
+.ambient-person-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: #64748b;
+  margin-right: 10px;
+}
+
+.ambient-person-pill.is-home .ambient-person-dot {
+  background-color: #4ade80;
+  box-shadow: 0 0 10px rgba(74, 222, 128, 0.75);
+}
+
+.ambient-center {
+  text-align: center;
+  margin: auto 0;
+}
+
+.ambient-clock {
+  font-size: 168px;
+  font-weight: 200;
+  color: #ffffff;
+  letter-spacing: 4px;
+  line-height: 1;
+  text-shadow: 0 14px 48px rgba(0, 0, 0, 0.65);
+}
+
+.ambient-date {
+  font-size: 32px;
+  font-weight: 400;
+  color: #94a3b8;
+  margin-top: 14px;
+  letter-spacing: 1.2px;
+}
+
+.ambient-weather-row {
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+  margin-top: 30px;
+  padding: 14px 28px;
+  border-radius: 30px;
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 26px;
+  font-weight: 500;
+  color: #e2e8f0;
+}
+
+.ambient-weather-row .mdi {
+  font-size: 34px;
+  color: #38bdf8;
+  margin-right: 12px;
+}
+
+.ambient-weather-sep {
+  margin: 0 18px;
+  color: rgba(148, 163, 184, 0.4);
+}
+
+.ambient-dock {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-justify-content: center;
+  justify-content: center;
+  -webkit-align-items: stretch;
+  align-items: stretch;
+}
+
+.ambient-dock-card {
+  min-width: 240px;
+  margin: 0 10px;
+  padding: 18px 24px;
+  border-radius: 20px;
+  background-color: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.ambient-dock-card.alert {
+  background-color: rgba(127, 29, 29, 0.45);
+  border-color: rgba(248, 113, 113, 0.48);
+}
+
+.ambient-dock-icon {
+  font-size: 34px;
+  margin-right: 16px;
+  color: #38bdf8;
+}
+
+.ambient-dock-icon.solar { color: #fbbf24; }
+.ambient-dock-icon.battery { color: #4ade80; }
+.ambient-dock-icon.house { color: #a78bfa; }
+.ambient-dock-icon.alert { color: #fb7185; }
+
+.ambient-dock-label {
+  font-size: 14px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #94a3b8;
+}
+
+.ambient-dock-val {
+  font-size: 26px;
+  font-weight: 700;
+  color: #ffffff;
+  margin-top: 2px;
+}
+
+.ambient-dock-sub {
+  font-size: 14px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.ambient-hint {
+  text-align: center;
+  font-size: 15px;
+  color: rgba(148, 163, 184, 0.45);
+  margin-top: 18px;
+  letter-spacing: 0.5px;
+}

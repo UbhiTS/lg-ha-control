@@ -25,8 +25,9 @@
   var sidebarDragTab = null;
   var longPressTimer = null;
   var suppressNextClick = false;
-  var DEFAULT_SIDEBAR_ORDER = ['home', 'lights', 'fans', 'thermostats', 'energy', 'cameras', 'media', 'security', 'routines', 'vacuum', 'notifications', 'settings'];
+  var DEFAULT_SIDEBAR_ORDER = ['home', 'rooms', 'lights', 'fans', 'thermostats', 'energy', 'cameras', 'media', 'security', 'routines', 'vacuum', 'notifications', 'settings'];
 
+  var selectedRoomName = null;
   var selectedLightFilter = null;
   var selectedFanFilter = null;
   var selectedThermostatFilter = null;
@@ -70,6 +71,14 @@
   var energyStatsFetchedAt = 0;
   var energyStatsFetching = false;
   var energyEntitySet = {};
+  var climateSensorSet = {};
+  var weatherForecastCache = { entityId: null, daily: [], hourly: [], fetchedAt: 0 };
+  var weatherForecastFetching = false;
+  var ambientActive = false;
+  var ambientShiftTimer = null;
+  var ambientShiftStep = 0;
+  var ambientIdleTimer = null;
+  var ambientPrevFocusId = null;
   var renderThrottleTimer = null;
   var pendingContentRender = false;
   var pendingBadgeUpdate = false;
@@ -91,7 +100,8 @@
       authMethod: saved.authMethod || (saved.refreshToken ? 'oauth' : 'token'),
       go2rtcUrl: (saved.go2rtcUrl !== undefined ? saved.go2rtcUrl : (def.go2rtcUrl || '')).replace(/\/+$/, ''),
       defaultArea: (saved.defaultArea || def.defaultArea || 'living room').toLowerCase(),
-      cameraRefreshMs: parseInt(saved.cameraRefreshMs || def.cameraRefreshMs || 12000, 10)
+      cameraRefreshMs: parseInt(saved.cameraRefreshMs || def.cameraRefreshMs || 12000, 10),
+      ambientIdleMin: parseInt(saved.ambientIdleMin || 0, 10) || 0
     };
   }
 
@@ -270,6 +280,9 @@
       var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
       dateEl.textContent = days[now.getDay()] + ', ' + months[now.getMonth()] + ' ' + now.getDate();
+    }
+    if (ambientActive) {
+      renderAmbientMode();
     }
   }
 
@@ -668,6 +681,11 @@
   function updateSidebarBadges() {
     updateWeatherWidget();
 
+    var roomsList = getRoomsList();
+    setNavVisible('rooms', roomsList.length > 0);
+    var bRooms = document.getElementById('badge-rooms');
+    if (bRooms) { bRooms.textContent = '' + roomsList.length; }
+
     var lights = getLightEntities();
     var lightsOn = 0;
     for (var i = 0; i < lights.length; i++) {
@@ -854,6 +872,10 @@
     if (hintEl) {
       hintEl.className = 'remote-hints' + (sidebarReorderMode ? ' hidden' : '');
     }
+    var ambBtn = document.getElementById('sidebar-ambient-btn');
+    if (ambBtn) {
+      ambBtn.className = 'sidebar-util-btn sidebar-ambient-btn focusable' + (sidebarReorderMode ? ' hidden' : '');
+    }
     if (doneBtn) {
       doneBtn.className = 'sidebar-util-btn active focusable' + (sidebarReorderMode ? '' : ' hidden');
     }
@@ -934,6 +956,12 @@
       if (tab === activeTab) { cls += ' active'; }
       items[i].className = cls;
     }
+    var cwBtn = document.getElementById('clock-weather-btn');
+    if (cwBtn) {
+      var cwCls = cwBtn.className.replace(/\bactive\b/g, '').replace(/\s+/g, ' ').trim();
+      if (activeTab === 'weather') { cwCls += ' active'; }
+      cwBtn.className = cwCls;
+    }
   }
 
   function stopPairingSession() {
@@ -977,7 +1005,7 @@
   function startCameraGridLoop() {
     stopCameraPolling();
     if (reorderMode || document.hidden || cameraEntityIds.length === 0) { return; }
-    if (activeTab !== 'cameras' && activeTab !== 'home') { return; }
+    if (activeTab !== 'cameras' && activeTab !== 'home' && activeTab !== 'rooms') { return; }
 
     if (activeTab === 'cameras') {
       // Continuously cycle through all visible cameras sequentially using a bounded parallel worker pool:
@@ -987,10 +1015,10 @@
       return;
     }
 
-    // Home tab: keep favorite camera strip fresh periodically without saturating Home animations
+    // Home & Rooms tabs: keep camera strips fresh periodically without saturating animations
     refreshCameraThumbnails(false);
     cameraRefreshTimer = setInterval(function () {
-      if (activeTab === 'home' && activeCameraIndex === -1 && !reorderMode && !document.hidden && !cameraThumbInFlight) {
+      if ((activeTab === 'home' || activeTab === 'rooms') && activeCameraIndex === -1 && !reorderMode && !document.hidden && !cameraThumbInFlight) {
         refreshCameraThumbnails(false);
       }
     }, Math.max(5000, config.cameraRefreshMs));
@@ -1022,14 +1050,14 @@
     if (dom === 'light' || dom === 'fan' || dom === 'switch' || dom === 'climate' ||
         dom === 'camera' || dom === 'media_player' || dom === 'cover' || dom === 'lock' ||
         dom === 'alarm_control_panel' || dom === 'scene' || dom === 'script' ||
-        dom === 'vacuum' || dom === 'weather') {
+        dom === 'vacuum' || dom === 'weather' || dom === 'person' || dom === 'sun') {
       return true;
     }
     if (dom === 'binary_sensor') {
       var dc = st && st.attributes ? st.attributes.device_class : '';
       return dc === 'door' || dc === 'window' || dc === 'garage_door' || dc === 'opening';
     }
-    if (dom === 'sensor' && energyEntitySet[entityId]) {
+    if (dom === 'sensor' && (energyEntitySet[entityId] || climateSensorSet[entityId])) {
       return true;
     }
     return false;
@@ -1043,12 +1071,19 @@
     if (activeTab === 'energy') {
       return !!energyEntitySet[entityId];
     }
+    if (activeTab === 'weather') {
+      return dom === 'weather' || dom === 'sun' || dom === 'climate' || !!climateSensorSet[entityId];
+    }
+    if (activeTab === 'rooms') {
+      return dom !== 'camera' && dom !== 'weather' && dom !== 'person' && dom !== 'sun' &&
+        (dom !== 'sensor' || !!climateSensorSet[entityId]);
+    }
     if (activeTab === 'home') {
-      return dom !== 'camera' && dom !== 'weather' && dom !== 'sensor';
+      return dom !== 'camera' && dom !== 'weather' && dom !== 'sensor' && dom !== 'person' && dom !== 'sun';
     }
     if (activeTab === 'lights') { return dom === 'light' || dom === 'switch'; }
     if (activeTab === 'fans') { return dom === 'fan' || dom === 'switch'; }
-    if (activeTab === 'thermostats') { return dom === 'climate'; }
+    if (activeTab === 'thermostats') { return dom === 'climate' || !!climateSensorSet[entityId]; }
     if (activeTab === 'media') { return dom === 'media_player'; }
     if (activeTab === 'security') { return dom === 'cover' || dom === 'lock' || dom === 'alarm_control_panel' || dom === 'binary_sensor'; }
     if (activeTab === 'routines') { return dom === 'scene' || dom === 'script'; }
@@ -1077,6 +1112,7 @@
       pendingBadgeUpdate = false;
       pendingContentRender = false;
       if (doBadges) { updateSidebarBadges(); }
+      if (ambientActive) { renderAmbientMode(); }
       if (activeModalEntityId) { renderDetailModal(); }
       if (doContent && activeCameraIndex === -1 && !reorderMode && !document.hidden) {
         var activeTag = document.activeElement ? document.activeElement.tagName : '';
@@ -1129,6 +1165,10 @@
 
     if (activeTab === 'home') {
       renderHomeTab(titleEl, subEl, actionsEl, bodyEl);
+    } else if (activeTab === 'rooms') {
+      renderRoomsTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
+    } else if (activeTab === 'weather') {
+      renderWeatherTab(titleEl, subEl, actionsEl, bodyEl);
     } else if (activeTab === 'lights') {
       renderLightsTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
     } else if (activeTab === 'fans') {
@@ -1922,12 +1962,21 @@
     titleEl.textContent = greet;
     subEl.textContent = 'Live overview of your favorite controls and home status';
 
-    if (lightsOnIds.length > 0 && !reorderMode) {
-      actionsEl.innerHTML = '<button id="home-lights-off" class="btn btn-danger focusable" data-focus-id="home-all-off">All Lights Off (' + lightsOnIds.length + ')</button>';
-      document.getElementById('home-lights-off').onclick = function () {
-        client.callService('homeassistant', 'turn_off', { entity_id: lightsOnIds });
-        showToast('Turning off ' + lightsOnIds.length + ' light(s)');
-      };
+    if (!reorderMode) {
+      var homeActHtml = '<button id="home-ambient-btn" class="btn btn-dark focusable" data-focus-id="home-ambient" style="margin-right:10px;"><i class="mdi mdi-television-ambient-light"></i> Ambient</button>';
+      if (lightsOnIds.length > 0) {
+        homeActHtml += '<button id="home-lights-off" class="btn btn-danger focusable" data-focus-id="home-all-off">All Lights Off (' + lightsOnIds.length + ')</button>';
+      }
+      actionsEl.innerHTML = homeActHtml;
+      var homeAmbBtn = document.getElementById('home-ambient-btn');
+      if (homeAmbBtn) { homeAmbBtn.onclick = function () { openAmbientMode(); }; }
+      var homeOffBtn = document.getElementById('home-lights-off');
+      if (homeOffBtn) {
+        homeOffBtn.onclick = function () {
+          client.callService('homeassistant', 'turn_off', { entity_id: lightsOnIds });
+          showToast('Turning off ' + lightsOnIds.length + ' light(s)');
+        };
+      }
     }
     if (reorderMode) {
       actionsEl.innerHTML += '<button id="home-reorder-done" class="btn btn-primary focusable" data-focus-id="home-reorder-done">Done</button>';
@@ -2303,6 +2352,777 @@
     bindReorderInteractions(bodyEl, 'fans', fanIds);
   }
 
+  /* ==================== ROOM CLIMATE OVERVIEW (FEATURE #8) ==================== */
+  function isCleanIndoorClimateSensor(id, st) {
+    if (!st || st.state === 'unavailable' || st.state === 'unknown') { return false; }
+    var v = parseFloat(st.state);
+    if (isNaN(v)) { return false; }
+    var attrs = st.attributes || {};
+    var dc = attrs.device_class;
+    if (dc !== 'temperature' && dc !== 'humidity') { return false; }
+    var reg = client && client.entities ? client.entities[id] : null;
+    if (reg && (reg.entity_category === 'diagnostic' || reg.entity_category === 'config' || reg.disabled_by || reg.hidden_by)) {
+      return false;
+    }
+    if (/core_\d|cpu|gpu|system_temp|nas|disk|hdd|ssd|nvme|exhaust|dew_point|apparent|feels_like|openweathermap|weather|outdoor|outside|fridge|freezer|water|battery|inverter|charger|processor|board|chip|_air_9/i.test(id)) {
+      return false;
+    }
+    var fname = (attrs.friendly_name || '').toLowerCase();
+    if (/core \d|cpu|gpu|system temp|nas|exhaust|dew point|apparent|feels like|openweathermap|outdoor|outside|fridge|freezer|water temp|battery/i.test(fname)) {
+      return false;
+    }
+    var unit = attrs.unit_of_measurement || '';
+    if (dc === 'temperature') {
+      if (unit === '\u00B0C' || unit === 'C') { return v >= 0 && v <= 46; }
+      return v >= 32 && v <= 115;
+    }
+    return v >= 5 && v <= 99;
+  }
+
+  function getRoomClimateSummaries() {
+    var byRoom = {};
+    var order = [];
+    climateSensorSet = {};
+    if (!client || !client.states) { return []; }
+
+    function ensureRoom(name) {
+      var key = name.toLowerCase();
+      if (!byRoom[key]) {
+        byRoom[key] = { name: name, temp: null, tempUnit: '\u00B0', hum: null, action: 'idle' };
+        order.push(byRoom[key]);
+      }
+      return byRoom[key];
+    }
+
+    // 1. Primary source: climate.* thermostats (calibrated indoor ambient readings)
+    var climates = getClimateEntities();
+    for (var i = 0; i < climates.length; i++) {
+      var cl = climates[i];
+      var cArea = client.getAreaName(cl.entity_id);
+      if (!cArea || cArea === 'Other' || cArea.toLowerCase() === 'home') { continue; }
+      var attrs = cl.attributes || {};
+      var rec = ensureRoom(cArea);
+      if (attrs.current_temperature !== undefined && attrs.current_temperature !== null && !isNaN(parseFloat(attrs.current_temperature))) {
+        rec.temp = parseFloat(attrs.current_temperature);
+      }
+      if (attrs.current_humidity !== undefined && attrs.current_humidity !== null && !isNaN(parseFloat(attrs.current_humidity))) {
+        rec.hum = parseFloat(attrs.current_humidity);
+      }
+      var ti = getClimateTargetInfo(cl);
+      var act = getEffectiveHvacAction(cl, ti);
+      if (act === 'heating' || act === 'cooling') { rec.action = act; }
+    }
+
+    // 2. Secondary source: clean indoor room temperature & humidity sensors
+    for (var id in client.states) {
+      if (!client.states.hasOwnProperty(id) || getDomain(id) !== 'sensor') { continue; }
+      var st = client.states[id];
+      if (!isCleanIndoorClimateSensor(id, st)) { continue; }
+      var sArea = client.getAreaName(id);
+      if (!sArea || sArea === 'Other' || sArea.toLowerCase() === 'home') { continue; }
+      var sAttrs = st.attributes || {};
+      var sRec = ensureRoom(sArea);
+      var val = parseFloat(st.state);
+      if (sAttrs.device_class === 'temperature' && sRec.temp === null) {
+        sRec.temp = val;
+        climateSensorSet[id] = true;
+      } else if (sAttrs.device_class === 'humidity' && sRec.hum === null) {
+        sRec.hum = val;
+        climateSensorSet[id] = true;
+      }
+    }
+
+    var filtered = [];
+    for (var k = 0; k < order.length; k++) {
+      if (order[k].temp !== null || order[k].hum !== null) {
+        filtered.push(order[k]);
+      }
+    }
+    filtered.sort(function (a, b) {
+      var al = a.name.toLowerCase();
+      var bl = b.name.toLowerCase();
+      if (al === config.defaultArea && bl !== config.defaultArea) { return -1; }
+      if (bl === config.defaultArea && al !== config.defaultArea) { return 1; }
+      return al < bl ? -1 : (al > bl ? 1 : 0);
+    });
+    return filtered;
+  }
+
+  function buildRoomClimateStripHtml(summaries) {
+    if (!summaries || summaries.length === 0) { return ''; }
+    var html = '<div class="room-climate-section"><div class="room-climate-heading">Room Temperature &amp; Humidity</div><div class="room-climate-strip">';
+    for (var i = 0; i < summaries.length; i++) {
+      var r = summaries[i];
+      var cls = 'room-climate-chip focusable' + (r.action === 'heating' ? ' is-heating' : (r.action === 'cooling' ? ' is-cooling' : ''));
+      html +=
+        '<button class="' + cls + '" data-focus-id="rclim-' + i + '" data-jump-room="' + escapeHtml(r.name) + '">' +
+          '<span class="room-climate-name">' + escapeHtml(r.name) + '</span>' +
+          '<span class="room-climate-vals">' +
+            (r.temp !== null ? '<span class="room-climate-temp">' + Math.round(r.temp) + '\u00B0</span>' : '') +
+            (r.hum !== null ? '<span class="room-climate-hum"><i class="mdi mdi-water-percent"></i>' + Math.round(r.hum) + '%</span>' : '') +
+          '</span>' +
+        '</button>';
+    }
+    html += '</div></div>';
+    return html;
+  }
+
+  function bindRoomJumpButtons(container) {
+    var btns = container.querySelectorAll('[data-jump-room]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].onclick = function () {
+        selectedRoomName = this.getAttribute('data-jump-room');
+        switchTab('rooms');
+      };
+    }
+  }
+
+  /* ==================== ROOMS (AREA VIEW) TAB (FEATURE #1) ==================== */
+  function getRoomsList() {
+    var roomMap = {};
+    var names = [];
+
+    function addToRoom(st, bucket) {
+      var area = client.getAreaName(st.entity_id);
+      if (!area || area === 'Other') { return; }
+      var key = area.toLowerCase();
+      if (!roomMap[key]) {
+        roomMap[key] = { name: area, lights: [], fans: [], climates: [], media: [], covers: [], locks: [], sensors: [], cameras: [], count: 0 };
+        names.push(roomMap[key]);
+      }
+      roomMap[key][bucket].push(st);
+      roomMap[key].count++;
+    }
+
+    var allLights = getLightEntities();
+    for (var i = 0; i < allLights.length; i++) { addToRoom(allLights[i], 'lights'); }
+    var allFans = getFanEntities();
+    for (var f = 0; f < allFans.length; f++) { addToRoom(allFans[f], 'fans'); }
+    var allClim = getClimateEntities();
+    for (var c = 0; c < allClim.length; c++) { addToRoom(allClim[c], 'climates'); }
+    var allMedia = getMediaEntities();
+    for (var m = 0; m < allMedia.length; m++) { addToRoom(allMedia[m], 'media'); }
+    var allCovers = getCoverEntities();
+    for (var cv = 0; cv < allCovers.length; cv++) { addToRoom(allCovers[cv], 'covers'); }
+    var allLocks = getLockEntities();
+    for (var lk = 0; lk < allLocks.length; lk++) { addToRoom(allLocks[lk], 'locks'); }
+    var allSens = getDoorWindowSensors();
+    for (var ds = 0; ds < allSens.length; ds++) { addToRoom(allSens[ds], 'sensors'); }
+    var allCams = getCameraEntities();
+    for (var cm = 0; cm < allCams.length; cm++) { addToRoom(allCams[cm], 'cameras'); }
+
+    names.sort(function (a, b) {
+      var al = a.name.toLowerCase();
+      var bl = b.name.toLowerCase();
+      if (al === config.defaultArea && bl !== config.defaultArea) { return -1; }
+      if (bl === config.defaultArea && al !== config.defaultArea) { return 1; }
+      return al < bl ? -1 : (al > bl ? 1 : 0);
+    });
+    return names;
+  }
+
+  function renderRoomsTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
+    var rooms = getRoomsList();
+    titleEl.textContent = 'Rooms';
+
+    if (rooms.length === 0) {
+      subEl.textContent = 'Assign devices to Areas in Home Assistant to control your home room by room';
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No Rooms Configured</div><div class="empty-state-desc">Assign entities to Areas in Home Assistant Settings &rarr; Areas to unlock Room View.</div></div>';
+      return;
+    }
+
+    var activeRoom = null;
+    for (var r = 0; r < rooms.length; r++) {
+      if (selectedRoomName && rooms[r].name.toLowerCase() === selectedRoomName.toLowerCase()) {
+        activeRoom = rooms[r];
+        break;
+      }
+    }
+    if (!activeRoom) {
+      activeRoom = rooms[0];
+      selectedRoomName = activeRoom.name;
+    }
+
+    subEl.textContent = activeRoom.name + ' \u00B7 ' + activeRoom.count + ' device' + (activeRoom.count === 1 ? '' : 's');
+
+    var pillHtml = '';
+    for (var p = 0; p < rooms.length; p++) {
+      var rm = rooms[p];
+      var isAct = rm.name.toLowerCase() === activeRoom.name.toLowerCase();
+      pillHtml += '<button class="filter-pill focusable' + (isAct ? ' active' : '') + '" data-focus-id="rfilter-' + p + '" data-room-name="' + escapeHtml(rm.name) + '">' + escapeHtml(rm.name) + ' (' + rm.count + ')</button>';
+    }
+    filterEl.innerHTML = pillHtml;
+    filterEl.className = 'filter-bar';
+    var rPills = filterEl.querySelectorAll('.filter-pill');
+    for (var rp = 0; rp < rPills.length; rp++) {
+      rPills[rp].onclick = function () {
+        selectedRoomName = this.getAttribute('data-room-name');
+        stopCameraPolling();
+        renderCurrentTab(true);
+      };
+    }
+
+    // Room lights-on list for quick Turn Room Lights Off action
+    var roomLightsOnIds = [];
+    for (var rl = 0; rl < activeRoom.lights.length; rl++) {
+      if (activeRoom.lights[rl].state === 'on') {
+        var rlid = activeRoom.lights[rl].entity_id;
+        if (getDomain(rlid) === 'light' || isLightNamedSwitch(rlid, activeRoom.lights[rl])) {
+          roomLightsOnIds.push(rlid);
+        }
+      }
+    }
+    if (roomLightsOnIds.length > 0) {
+      actionsEl.innerHTML = '<button id="room-lights-off-btn" class="btn btn-danger focusable" data-focus-id="room-lights-off">Room Lights Off (' + roomLightsOnIds.length + ')</button>';
+      document.getElementById('room-lights-off-btn').onclick = function () {
+        client.callService('homeassistant', 'turn_off', { entity_id: roomLightsOnIds });
+        showToast('Turning off ' + roomLightsOnIds.length + ' light(s) in ' + activeRoom.name);
+      };
+    }
+
+    // Room climate summary + status pills
+    var climSummaries = getRoomClimateSummaries();
+    var roomClim = null;
+    for (var cs = 0; cs < climSummaries.length; cs++) {
+      if (climSummaries[cs].name.toLowerCase() === activeRoom.name.toLowerCase()) {
+        roomClim = climSummaries[cs];
+        break;
+      }
+    }
+    var roomFansOn = 0;
+    for (var rf = 0; rf < activeRoom.fans.length; rf++) { if (activeRoom.fans[rf].state === 'on') { roomFansOn++; } }
+    var roomOpen = 0;
+    for (var ro = 0; ro < activeRoom.covers.length; ro++) { if (activeRoom.covers[ro].state === 'open' || activeRoom.covers[ro].state === 'opening') { roomOpen++; } }
+    for (var rs = 0; rs < activeRoom.sensors.length; rs++) { if (activeRoom.sensors[rs].state === 'on') { roomOpen++; } }
+
+    var heroPills = '';
+    if (roomClim && roomClim.temp !== null) {
+      heroPills += '<span class="room-hero-pill"><i class="mdi mdi-thermometer"></i>' + Math.round(roomClim.temp) + '\u00B0</span>';
+    }
+    if (roomClim && roomClim.hum !== null) {
+      heroPills += '<span class="room-hero-pill"><i class="mdi mdi-water-percent"></i>' + Math.round(roomClim.hum) + '% Humidity</span>';
+    }
+    if (activeRoom.lights.length > 0) {
+      heroPills += '<span class="room-hero-pill' + (roomLightsOnIds.length > 0 ? ' warm' : '') + '"><i class="mdi mdi-lightbulb-on"></i>' + roomLightsOnIds.length + ' / ' + activeRoom.lights.length + ' Lights On</span>';
+    }
+    if (activeRoom.fans.length > 0) {
+      heroPills += '<span class="room-hero-pill"><i class="mdi mdi-fan"></i>' + roomFansOn + ' Fan' + (roomFansOn === 1 ? '' : 's') + ' On</span>';
+    }
+    if (roomOpen > 0) {
+      heroPills += '<span class="room-hero-pill alert"><i class="mdi mdi-door-open"></i>' + roomOpen + ' Open</span>';
+    }
+
+    var html = '';
+    if (heroPills) {
+      html += '<div class="room-hero-bar"><div class="room-hero-stats">' + heroPills + '</div></div>';
+    }
+
+    if (activeRoom.lights.length > 0 || activeRoom.fans.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">Lights &amp; Fans</div></div><div class="card-grid">';
+      for (var li = 0; li < activeRoom.lights.length; li++) { html += buildLightCardHtml(activeRoom.lights[li], 'room'); }
+      for (var fi = 0; fi < activeRoom.fans.length; fi++) { html += buildFanCardHtml(activeRoom.fans[fi], 'room'); }
+      html += '</div>';
+    }
+    if (activeRoom.climates.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">Climate</div></div><div class="card-grid">';
+      for (var ci = 0; ci < activeRoom.climates.length; ci++) { html += buildClimateCardHtml(activeRoom.climates[ci], 'room'); }
+      html += '</div>';
+    }
+    if (activeRoom.media.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">Media</div></div><div class="card-grid">';
+      for (var mi = 0; mi < activeRoom.media.length; mi++) { html += buildMediaCardHtml(activeRoom.media[mi], 'room'); }
+      html += '</div>';
+    }
+    if (activeRoom.covers.length > 0 || activeRoom.locks.length > 0 || activeRoom.sensors.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">Doors &amp; Security</div></div><div class="card-grid">';
+      for (var cvi = 0; cvi < activeRoom.covers.length; cvi++) { html += buildCoverCardHtml(activeRoom.covers[cvi], 'room'); }
+      for (var lki = 0; lki < activeRoom.locks.length; lki++) { html += buildLockCardHtml(activeRoom.locks[lki], 'room'); }
+      for (var sni = 0; sni < activeRoom.sensors.length; sni++) {
+        var rst = activeRoom.sensors[sni];
+        var rOpen = rst.state === 'on';
+        var rdc = rst.attributes ? rst.attributes.device_class : 'door';
+        var rico = rdc === 'window' ? (rOpen ? 'window-open-variant' : 'window-closed-variant') : (rOpen ? 'door-open' : 'door-closed');
+        html += '<div class="sensor-chip' + (rOpen ? ' is-open' : '') + '"><div class="sensor-chip-left"><i class="mdi mdi-' + rico + ' sensor-chip-icon"></i><span class="sensor-chip-name">' + escapeHtml(getFriendlyName(rst)) + '</span></div><span class="sensor-chip-state">' + (rOpen ? 'OPEN' : 'CLOSED') + '</span></div>';
+      }
+      html += '</div>';
+    }
+
+    cameraEntityIds = [];
+    if (activeRoom.cameras.length > 0) {
+      html += '<div class="home-section-head"><div class="home-section-title">Cameras</div></div><div class="card-grid">';
+      for (var cmi = 0; cmi < activeRoom.cameras.length; cmi++) {
+        cameraEntityIds.push(activeRoom.cameras[cmi].entity_id);
+        html += buildCameraCardHtml(activeRoom.cameras[cmi], cmi, 'roomcam');
+      }
+      html += '</div>';
+    }
+
+    bodyEl.innerHTML = html;
+    bindTileAndClimateControls(bodyEl);
+    if (cameraEntityIds.length > 0) {
+      startCameraGridLoop();
+    }
+  }
+
+  /* ==================== WEATHER & FORECAST TAB (FEATURE #3) ==================== */
+  function getPrimaryWeatherEntity() {
+    if (!client || !client.states) { return null; }
+    for (var id in client.states) {
+      if (client.states.hasOwnProperty(id) && id.indexOf('weather.') === 0) {
+        var st = client.states[id];
+        if (st && st.state !== 'unavailable' && st.state !== 'unknown') {
+          return st;
+        }
+      }
+    }
+    return null;
+  }
+
+  function getWeatherMdiIcon(cond) {
+    var map = {
+      'sunny': 'weather-sunny',
+      'clear-night': 'weather-night',
+      'partlycloudy': 'weather-partly-cloudy',
+      'cloudy': 'weather-cloudy',
+      'rainy': 'weather-rainy',
+      'pouring': 'weather-pouring',
+      'snowy': 'weather-snowy',
+      'snowy-rainy': 'weather-snowy-rainy',
+      'lightning': 'weather-lightning',
+      'lightning-rainy': 'weather-lightning-rainy',
+      'windy': 'weather-windy',
+      'windy-variant': 'weather-windy-variant',
+      'fog': 'weather-fog',
+      'hail': 'weather-hail'
+    };
+    return map[(cond || '').toLowerCase()] || 'weather-partly-cloudy';
+  }
+
+  function formatWeatherCondLabel(cond) {
+    var s = (cond || 'unknown').toLowerCase().replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+    if (s === 'Partlycloudy') { s = 'Partly Cloudy'; }
+    return s;
+  }
+
+  function formatShortTime(isoStr) {
+    if (!isoStr) { return '--'; }
+    var d = new Date(isoStr);
+    if (isNaN(d.getTime())) { return '--'; }
+    var h = d.getHours();
+    var m = d.getMinutes();
+    var ap = h >= 12 ? 'PM' : 'AM';
+    h = h % 12;
+    if (h === 0) { h = 12; }
+    return h + ':' + (m < 10 ? '0' + m : '' + m) + ' ' + ap;
+  }
+
+  function formatHourLabel(isoStr) {
+    if (!isoStr) { return '--'; }
+    var d = new Date(isoStr);
+    if (isNaN(d.getTime())) { return '--'; }
+    var h = d.getHours();
+    var ap = h >= 12 ? 'PM' : 'AM';
+    h = h % 12;
+    if (h === 0) { h = 12; }
+    return h + ' ' + ap;
+  }
+
+  function formatCompassBearing(deg) {
+    if (deg === undefined || deg === null || isNaN(parseFloat(deg))) { return ''; }
+    var dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    return ' ' + dirs[Math.round(((parseFloat(deg) % 360) / 45)) % 8];
+  }
+
+  function ensureWeatherForecast(entityId, force) {
+    if (!entityId || !client || !client.connected || typeof client.getWeatherForecasts !== 'function') { return; }
+    var now = new Date().getTime();
+    if (!force && weatherForecastCache.entityId === entityId && weatherForecastCache.fetchedAt && (now - weatherForecastCache.fetchedAt) < 900000) {
+      return;
+    }
+    if (weatherForecastFetching) { return; }
+    weatherForecastFetching = true;
+    client.getWeatherForecasts(entityId, function (err, data) {
+      weatherForecastFetching = false;
+      if (!err && data) {
+        weatherForecastCache = {
+          entityId: entityId,
+          daily: data.daily || [],
+          hourly: data.hourly || [],
+          fetchedAt: new Date().getTime()
+        };
+        if (activeTab === 'weather') { renderCurrentTab(true); }
+        if (ambientActive) { renderAmbientMode(); }
+      }
+    });
+  }
+
+  function getIndoorAvgTemp() {
+    var rooms = getRoomClimateSummaries();
+    var sum = 0;
+    var count = 0;
+    for (var i = 0; i < rooms.length; i++) {
+      if (rooms[i].temp !== null) { sum += rooms[i].temp; count++; }
+    }
+    return count > 0 ? Math.round(sum / count) : null;
+  }
+
+  function renderWeatherTab(titleEl, subEl, actionsEl, bodyEl) {
+    var w = getPrimaryWeatherEntity();
+    titleEl.textContent = 'Weather & Forecast';
+
+    if (!w) {
+      subEl.textContent = 'No weather integration found in Home Assistant';
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No Weather Entity</div><div class="empty-state-desc">Add a Weather integration (such as Met.no or OpenWeatherMap) in Home Assistant to see forecasts here.</div></div>';
+      return;
+    }
+
+    ensureWeatherForecast(w.entity_id, false);
+    var attrs = w.attributes || {};
+    var tempUnit = attrs.temperature_unit || '\u00B0';
+    var cond = (w.state || '').toLowerCase();
+    var mdi = getWeatherMdiIcon(cond);
+    var condLabel = formatWeatherCondLabel(cond);
+    var curTemp = attrs.temperature !== undefined ? Math.round(attrs.temperature) + tempUnit : '--';
+    var feelsLike = attrs.apparent_temperature !== undefined ? ('Feels like ' + Math.round(attrs.apparent_temperature) + tempUnit) : '';
+    var indoorAvg = getIndoorAvgTemp();
+
+    subEl.textContent = getFriendlyName(w) + (attrs.attribution ? (' \u00B7 ' + attrs.attribution) : '');
+
+    actionsEl.innerHTML = '<button id="weather-refresh-btn" class="btn btn-dark focusable" data-focus-id="weather-refresh">Refresh Forecast</button>';
+    document.getElementById('weather-refresh-btn').onclick = function () {
+      ensureWeatherForecast(w.entity_id, true);
+      showToast('Refreshing weather forecast...');
+    };
+
+    var sunSt = client.states['sun.sun'];
+    var sunAttrs = sunSt ? (sunSt.attributes || {}) : {};
+    var sunriseStr = sunAttrs.next_rising ? formatShortTime(sunAttrs.next_rising) : '--';
+    var sunsetStr = sunAttrs.next_setting ? formatShortTime(sunAttrs.next_setting) : '--';
+
+    var daily = (weatherForecastCache.entityId === w.entity_id) ? weatherForecastCache.daily : [];
+    var hourly = (weatherForecastCache.entityId === w.entity_id) ? weatherForecastCache.hourly : [];
+    var todayHL = '';
+    if (daily.length > 0 && daily[0].temperature !== undefined) {
+      todayHL = 'H: ' + Math.round(daily[0].temperature) + '\u00B0' +
+        (daily[0].templow !== undefined ? ('  \u00B7  L: ' + Math.round(daily[0].templow) + '\u00B0') : '');
+    }
+
+    var humStr = attrs.humidity !== undefined ? (Math.round(attrs.humidity) + '%') : '--';
+    var windStr = attrs.wind_speed !== undefined ? (Math.round(attrs.wind_speed) + ' ' + (attrs.wind_speed_unit || 'mph') + formatCompassBearing(attrs.wind_bearing)) : '--';
+    var pressStr = attrs.pressure !== undefined ? (attrs.pressure + ' ' + (attrs.pressure_unit || '')) : '--';
+    var visOrUvLabel = attrs.uv_index !== undefined ? 'UV Index' : 'Visibility';
+    var visOrUvIcon = attrs.uv_index !== undefined ? 'mdi-white-balance-sunny' : 'mdi-eye-outline';
+    var visOrUvVal = attrs.uv_index !== undefined
+      ? ('' + Math.round(attrs.uv_index * 10) / 10)
+      : (attrs.visibility !== undefined ? (Math.round(attrs.visibility * 10) / 10 + ' ' + (attrs.visibility_unit || 'mi')) : '--');
+
+    var html =
+      '<div class="weather-top-row">' +
+        '<div class="weather-hero-card">' +
+          '<div class="weather-hero-left">' +
+            '<div class="weather-hero-icon' + (cond === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + mdi + '"></i></div>' +
+            '<div>' +
+              '<div class="weather-hero-temp">' + escapeHtml(curTemp) + '</div>' +
+              '<div class="weather-hero-cond">' + escapeHtml(condLabel) + '</div>' +
+              (feelsLike ? '<div class="weather-hero-meta">' + escapeHtml(feelsLike) + '</div>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="weather-hero-right">' +
+            (todayHL ? '<div class="weather-hl-badge">' + escapeHtml(todayHL) + '</div>' : '') +
+            (indoorAvg !== null ? '<div class="weather-indoor-chip"><i class="mdi mdi-home-thermometer"></i>Indoor Avg: ' + indoorAvg + '\u00B0</div>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="weather-metrics-panel">' +
+          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi mdi-water-percent"></i>Humidity</div><div class="weather-metric-val">' + escapeHtml(humStr) + '</div></div>' +
+          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi mdi-weather-windy"></i>Wind</div><div class="weather-metric-val">' + escapeHtml(windStr) + '</div></div>' +
+          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi mdi-gauge"></i>Pressure</div><div class="weather-metric-val">' + escapeHtml(pressStr) + '</div></div>' +
+          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi mdi-weather-sunset-up"></i>Sunrise</div><div class="weather-metric-val">' + escapeHtml(sunriseStr) + '</div></div>' +
+          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi mdi-weather-sunset-down"></i>Sunset</div><div class="weather-metric-val">' + escapeHtml(sunsetStr) + '</div></div>' +
+          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi ' + visOrUvIcon + '"></i>' + visOrUvLabel + '</div><div class="weather-metric-val">' + escapeHtml(visOrUvVal) + '</div></div>' +
+        '</div>' +
+      '</div>';
+
+    // Hourly Panel (up to 8 upcoming hours in crisp 4x2 grid)
+    var hourlyHtml = '';
+    if (hourly.length > 0) {
+      hourlyHtml = '<div class="weather-hourly-grid">';
+      var hLim = Math.min(8, hourly.length);
+      for (var hi = 0; hi < hLim; hi++) {
+        var hr = hourly[hi];
+        var hMdi = getWeatherMdiIcon(hr.condition);
+        var hRain = (hr.precipitation_probability !== undefined && hr.precipitation_probability > 0)
+          ? ('<i class="mdi mdi-water"></i> ' + Math.round(hr.precipitation_probability) + '%')
+          : '';
+        hourlyHtml +=
+          '<div class="weather-hour-card">' +
+            '<div class="weather-hour-time">' + escapeHtml(formatHourLabel(hr.datetime)) + '</div>' +
+            '<div class="weather-hour-icon' + (hr.condition === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + hMdi + '"></i></div>' +
+            '<div class="weather-hour-temp">' + (hr.temperature !== undefined ? Math.round(hr.temperature) + '\u00B0' : '--') + '</div>' +
+            '<div class="weather-hour-rain">' + hRain + '</div>' +
+          '</div>';
+      }
+      hourlyHtml += '</div>';
+    } else {
+      hourlyHtml = '<div style="color:#94a3b8;font-size:17px;padding:18px 0;">' + (weatherForecastFetching ? 'Loading hourly forecast...' : 'Hourly forecast not provided by this weather service.') + '</div>';
+    }
+
+    // Daily Panel (up to 6 days with proportional temperature range bar)
+    var dailyHtml = '';
+    if (daily.length > 0) {
+      var dLim = Math.min(6, daily.length);
+      var minAll = 999;
+      var maxAll = -999;
+      for (var di = 0; di < dLim; di++) {
+        var dlo = daily[di].templow !== undefined ? daily[di].templow : daily[di].temperature;
+        var dhi = daily[di].temperature;
+        if (dlo !== undefined && dlo < minAll) { minAll = dlo; }
+        if (dhi !== undefined && dhi > maxAll) { maxAll = dhi; }
+      }
+      var span = Math.max(1, maxAll - minAll);
+      var dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      for (var dj = 0; dj < dLim; dj++) {
+        var dy = daily[dj];
+        var dt = new Date(dy.datetime);
+        var dayLbl = dj === 0 ? 'Today' : (isNaN(dt.getTime()) ? ('Day ' + (dj + 1)) : dayNames[dt.getDay()]);
+        var dMdi = getWeatherMdiIcon(dy.condition);
+        var dRainStr = (dy.precipitation_probability !== undefined && dy.precipitation_probability > 0)
+          ? (Math.round(dy.precipitation_probability) + '%')
+          : '';
+        var loVal = dy.templow !== undefined ? dy.templow : dy.temperature;
+        var hiVal = dy.temperature;
+        var leftPct = loVal !== undefined ? Math.round(((loVal - minAll) / span) * 100) : 0;
+        var widthPct = (loVal !== undefined && hiVal !== undefined) ? Math.max(10, Math.round(((hiVal - loVal) / span) * 100)) : 50;
+        dailyHtml +=
+          '<div class="weather-daily-row">' +
+            '<div class="weather-daily-day">' + escapeHtml(dayLbl) + '</div>' +
+            '<div class="weather-daily-icon' + (dy.condition === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + dMdi + '"></i></div>' +
+            '<div class="weather-daily-rain">' + escapeHtml(dRainStr) + '</div>' +
+            '<div class="weather-daily-lo">' + (loVal !== undefined ? Math.round(loVal) + '\u00B0' : '--') + '</div>' +
+            '<div class="weather-temp-track"><div class="weather-temp-fill" style="left:' + leftPct + '%;width:' + widthPct + '%;"></div></div>' +
+            '<div class="weather-daily-hi">' + (hiVal !== undefined ? Math.round(hiVal) + '\u00B0' : '--') + '</div>' +
+          '</div>';
+      }
+    } else {
+      dailyHtml = '<div style="color:#94a3b8;font-size:17px;padding:18px 0;">' + (weatherForecastFetching ? 'Loading daily forecast...' : 'Daily forecast unavailable.') + '</div>';
+    }
+
+    html +=
+      '<div class="weather-lower-row">' +
+        '<div class="weather-panel">' +
+          '<div class="energy-panel-head"><div class="energy-panel-title">Next Hours</div></div>' +
+          hourlyHtml +
+        '</div>' +
+        '<div class="weather-panel">' +
+          '<div class="energy-panel-head"><div class="energy-panel-title">Extended Forecast</div></div>' +
+          dailyHtml +
+        '</div>' +
+      '</div>';
+
+    bodyEl.innerHTML = html;
+  }
+
+  /* ==================== AMBIENT / WALL-DISPLAY MODE (FEATURE #5) ==================== */
+  function getNextCalendarSummary() {
+    if (!client || !client.states) { return null; }
+    var best = null;
+    var bestMs = 0;
+    var nowMs = new Date().getTime();
+    for (var id in client.states) {
+      if (!client.states.hasOwnProperty(id) || getDomain(id) !== 'calendar') { continue; }
+      var st = client.states[id];
+      var attrs = st && st.attributes ? st.attributes : null;
+      if (!attrs || !attrs.message || !attrs.start_time) { continue; }
+      var t = new Date(String(attrs.start_time).replace(' ', 'T')).getTime();
+      if (isNaN(t) || t < (nowMs - 3600000)) { continue; }
+      if (!best || t < bestMs) {
+        best = { title: attrs.message, start: attrs.start_time, calendar: getFriendlyName(st) };
+        bestMs = t;
+      }
+    }
+    return best;
+  }
+
+  function renderAmbientMode() {
+    var stage = document.getElementById('ambient-stage');
+    if (!stage) { return; }
+
+    var now = new Date();
+    var h = now.getHours();
+    var m = now.getMinutes();
+    var ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12;
+    if (h === 0) { h = 12; }
+    var timeStr = h + ':' + (m < 10 ? '0' + m : '' + m) + ' ' + ampm;
+    var fullDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    var fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    var dateStr = fullDays[now.getDay()] + ', ' + fullMonths[now.getMonth()] + ' ' + now.getDate();
+
+    // Presence pills (person.*)
+    var peopleHtml = '';
+    if (client && client.states) {
+      for (var pid in client.states) {
+        if (!client.states.hasOwnProperty(pid) || getDomain(pid) !== 'person') { continue; }
+        var pst = client.states[pid];
+        if (!pst || pst.state === 'unavailable' || pst.state === 'unknown') { continue; }
+        var isHome = pst.state === 'home';
+        var pLbl = isHome ? 'Home' : (pst.state === 'not_home' ? 'Away' : pst.state);
+        peopleHtml += '<div class="ambient-person-pill' + (isHome ? ' is-home' : '') + '"><span class="ambient-person-dot"></span>' + escapeHtml(getFriendlyName(pst)) + ' \u00B7 ' + escapeHtml(pLbl) + '</div>';
+      }
+    }
+
+    // Weather + Indoor Temp pill
+    var w = getPrimaryWeatherEntity();
+    var indoorAvg = getIndoorAvgTemp();
+    var weatherParts = [];
+    if (w) {
+      var wa = w.attributes || {};
+      var wMdi = getWeatherMdiIcon(w.state);
+      var wTemp = wa.temperature !== undefined ? (Math.round(wa.temperature) + (wa.temperature_unit || '\u00B0')) : '';
+      weatherParts.push('<i class="mdi mdi-' + wMdi + '"></i><span>' + escapeHtml(wTemp + ' ' + formatWeatherCondLabel(w.state)) + '</span>');
+    }
+    if (indoorAvg !== null) {
+      weatherParts.push('<i class="mdi mdi-home-thermometer" style="color:#4ade80;"></i><span>Indoor ' + indoorAvg + '\u00B0</span>');
+    }
+    var weatherRowHtml = weatherParts.length > 0
+      ? '<div class="ambient-weather-row">' + weatherParts.join('<span class="ambient-weather-sep">|</span>') + '</div>'
+      : '';
+
+    // Bottom Dock Cards (Energy if available, Lights On, Open Alert, Next Event)
+    var dockHtml = '';
+    var eSnap = getEnergySnapshot();
+    if (eSnap.hasEnergy) {
+      if (eSnap.solarKw !== null) {
+        dockHtml +=
+          '<div class="ambient-dock-card">' +
+            '<div class="ambient-dock-icon solar"><i class="mdi mdi-solar-power-variant"></i></div>' +
+            '<div><div class="ambient-dock-label">Solar</div><div class="ambient-dock-val">' + escapeHtml(formatPower(eSnap.solarKw)) + '</div>' +
+            (eSnap.solarKwh !== null ? '<div class="ambient-dock-sub">Today ' + escapeHtml(formatKwh(eSnap.solarKwh)) + '</div>' : '') + '</div>' +
+          '</div>';
+      }
+      if (eSnap.batSoc !== null) {
+        dockHtml +=
+          '<div class="ambient-dock-card">' +
+            '<div class="ambient-dock-icon battery"><i class="mdi mdi-battery-charging-80"></i></div>' +
+            '<div><div class="ambient-dock-label">Battery</div><div class="ambient-dock-val">' + Math.round(eSnap.batSoc) + '%</div>' +
+            '<div class="ambient-dock-sub">' + escapeHtml(eSnap.batKw !== null && eSnap.batKw < -0.02 ? 'Charging' : (eSnap.batKw !== null && eSnap.batKw > 0.02 ? 'Discharging' : 'Standby')) + '</div></div>' +
+          '</div>';
+      }
+      if (eSnap.houseKw !== null) {
+        dockHtml +=
+          '<div class="ambient-dock-card">' +
+            '<div class="ambient-dock-icon house"><i class="mdi mdi-home-lightning-bolt"></i></div>' +
+            '<div><div class="ambient-dock-label">House Load</div><div class="ambient-dock-val">' + escapeHtml(formatPower(eSnap.houseKw)) + '</div>' +
+            (eSnap.houseKwh !== null ? '<div class="ambient-dock-sub">Today ' + escapeHtml(formatKwh(eSnap.houseKwh)) + '</div>' : '') + '</div>' +
+          '</div>';
+      }
+    }
+
+    var allLights = getLightEntities();
+    var lOn = 0;
+    for (var li = 0; li < allLights.length; li++) { if (allLights[li].state === 'on') { lOn++; } }
+    dockHtml +=
+      '<div class="ambient-dock-card">' +
+        '<div class="ambient-dock-icon solar"><i class="mdi mdi-lightbulb-on"></i></div>' +
+        '<div><div class="ambient-dock-label">Lights</div><div class="ambient-dock-val">' + lOn + ' On</div><div class="ambient-dock-sub">' + allLights.length + ' total</div></div>' +
+      '</div>';
+
+    var allCovers = getCoverEntities();
+    var openDoors = 0;
+    for (var ci = 0; ci < allCovers.length; ci++) { if (allCovers[ci].state === 'open' || allCovers[ci].state === 'opening') { openDoors++; } }
+    if (openDoors > 0) {
+      dockHtml +=
+        '<div class="ambient-dock-card alert">' +
+          '<div class="ambient-dock-icon alert"><i class="mdi mdi-garage-alert"></i></div>' +
+          '<div><div class="ambient-dock-label">Alert</div><div class="ambient-dock-val">' + openDoors + ' Open</div><div class="ambient-dock-sub">Garage / Cover</div></div>' +
+        '</div>';
+    } else {
+      var nextEv = getNextCalendarSummary();
+      if (nextEv) {
+        dockHtml +=
+          '<div class="ambient-dock-card">' +
+            '<div class="ambient-dock-icon"><i class="mdi mdi-calendar-clock"></i></div>' +
+            '<div><div class="ambient-dock-label">Up Next</div><div class="ambient-dock-val" style="font-size:20px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(nextEv.title) + '</div><div class="ambient-dock-sub">' + escapeHtml(nextEv.calendar) + '</div></div>' +
+          '</div>';
+      }
+    }
+
+    stage.innerHTML =
+      '<div class="ambient-top">' +
+        '<div class="ambient-brand"><i class="mdi mdi-home-assistant"></i><span>Home Assistant</span></div>' +
+        '<div class="ambient-people">' + peopleHtml + '</div>' +
+      '</div>' +
+      '<div class="ambient-center">' +
+        '<div class="ambient-clock">' + escapeHtml(timeStr) + '</div>' +
+        '<div class="ambient-date">' + escapeHtml(dateStr) + '</div>' +
+        weatherRowHtml +
+      '</div>' +
+      '<div>' +
+        '<div class="ambient-dock">' + dockHtml + '</div>' +
+        '<div class="ambient-hint">Press any remote button or click anywhere to return</div>' +
+      '</div>';
+  }
+
+  function applyAmbientPixelShift() {
+    var stage = document.getElementById('ambient-stage');
+    if (!stage || !ambientActive) { return; }
+    var offsets = [[0, 0], [10, -8], [-12, 6], [8, 10], [-10, -6], [6, -10]];
+    var xy = offsets[ambientShiftStep % offsets.length];
+    ambientShiftStep++;
+    stage.style.webkitTransform = 'translate3d(' + xy[0] + 'px, ' + xy[1] + 'px, 0)';
+    stage.style.transform = 'translate3d(' + xy[0] + 'px, ' + xy[1] + 'px, 0)';
+  }
+
+  function openAmbientMode() {
+    if (ambientActive) { return; }
+    if (activeCameraIndex !== -1 || exitModalOpen || showConnectWizard) { return; }
+    ambientPrevFocusId = TVNav.getCurrentFocusId();
+    ambientActive = true;
+    stopCameraPolling();
+    ensureEnergyDayStats(false);
+    var ov = document.getElementById('ambient-overlay');
+    if (ov) { ov.className = 'ambient-overlay'; }
+    renderAmbientMode();
+    applyAmbientPixelShift();
+    if (ambientShiftTimer) { clearInterval(ambientShiftTimer); }
+    ambientShiftTimer = setInterval(applyAmbientPixelShift, 60000);
+  }
+
+  function closeAmbientMode() {
+    if (!ambientActive) { return; }
+    ambientActive = false;
+    if (ambientShiftTimer) {
+      clearInterval(ambientShiftTimer);
+      ambientShiftTimer = null;
+    }
+    var ov = document.getElementById('ambient-overlay');
+    if (ov) { ov.className = 'ambient-overlay hidden'; }
+    var stage = document.getElementById('ambient-stage');
+    if (stage) {
+      stage.style.webkitTransform = 'none';
+      stage.style.transform = 'none';
+    }
+    resetAmbientIdleTimer();
+    if ((activeTab === 'cameras' || activeTab === 'home' || activeTab === 'rooms') && !reorderMode && cameraEntityIds.length > 0) {
+      startCameraGridLoop();
+    }
+    if (ambientPrevFocusId) {
+      if (!TVNav.focusById(ambientPrevFocusId)) { TVNav.ensureFocus(); }
+    }
+  }
+
+  function resetAmbientIdleTimer() {
+    if (ambientIdleTimer) {
+      clearTimeout(ambientIdleTimer);
+      ambientIdleTimer = null;
+    }
+    if (!config.ambientIdleMin || config.ambientIdleMin <= 0 || ambientActive) { return; }
+    ambientIdleTimer = setTimeout(function () {
+      if (!document.hidden && activeCameraIndex === -1 && !activeModalEntityId && !exitModalOpen && !reorderMode && !sidebarReorderMode && activeTab !== 'settings') {
+        openAmbientMode();
+      }
+    }, config.ambientIdleMin * 60000);
+  }
+
   /* ==================== THERMOSTATS ==================== */
   function renderThermostatsTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
     var allClimates = getClimateEntities();
@@ -2336,13 +3156,17 @@
     }
     addReorderButtonsToHeader(actionsEl, 'thermostats', climates.length);
 
+    var roomClimateHtml = reorderMode ? '' : buildRoomClimateStripHtml(getRoomClimateSummaries());
+
     if (climates.length === 0) {
-      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No thermostats in this view</div><div class="empty-state-desc">Tap the star icon on any thermostat to add it to Favorites, or switch to All above.</div></div>';
+      bodyEl.innerHTML = roomClimateHtml + '<div class="empty-state"><div class="empty-state-title">No thermostats in this view</div><div class="empty-state-desc">Tap the star icon on any thermostat to add it to Favorites, or switch to All above.</div></div>';
+      bindRoomJumpButtons(bodyEl);
       return;
     }
 
     var climIds = [];
     var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cards with Air Mouse, click Move &rarr; Place Here, or use &#9664; &#9654; buttons.</span></div>' : '';
+    html += roomClimateHtml;
     html += '<div class="card-grid">';
     for (var i = 0; i < climates.length; i++) {
       climIds.push(climates[i].entity_id);
@@ -2351,6 +3175,7 @@
     html += '</div>';
     bodyEl.innerHTML = html;
     bindTileAndClimateControls(bodyEl);
+    bindRoomJumpButtons(bodyEl);
     bindReorderInteractions(bodyEl, 'thermostats', climIds);
   }
 
@@ -3066,7 +3891,7 @@
         cameraThumbInFlight = false;
         return;
       }
-      if (activeTab !== 'cameras' && activeTab !== 'home') {
+      if (activeTab !== 'cameras' && activeTab !== 'home' && activeTab !== 'rooms') {
         cameraThumbInFlight = false;
         return;
       }
@@ -4062,6 +4887,16 @@
           '<label class="form-label" for="cfg-refresh">Camera Snapshot Refresh (ms)</label>' +
           '<input id="cfg-refresh" class="form-input focusable" data-focus-id="cfg-refresh" type="text" value="' + escapeHtml(config.cameraRefreshMs) + '">' +
         '</div>' +
+        '<div class="form-group">' +
+          '<label class="form-label">Ambient Mode Auto-Start (Idle Timer)</label>' +
+          '<div class="level-row">' +
+            '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 0 ? ' active' : '') + '" data-focus-id="cfg-amb-0" data-amb-min="0">Off</button>' +
+            '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 5 ? ' active' : '') + '" data-focus-id="cfg-amb-5" data-amb-min="5">5 min</button>' +
+            '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 15 ? ' active' : '') + '" data-focus-id="cfg-amb-15" data-amb-min="15">15 min</button>' +
+            '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 30 ? ' active' : '') + '" data-focus-id="cfg-amb-30" data-amb-min="30">30 min</button>' +
+          '</div>' +
+          '<div class="form-help">Automatically switch to the Ambient clock, weather &amp; energy display after inactivity.</div>' +
+        '</div>' +
         '<div class="form-actions" style="margin-bottom:18px;">' +
           '<button id="cfg-save-btn" class="btn btn-primary focusable" data-focus-id="cfg-save">Save Preferences</button>' +
           '<button id="cfg-adv-btn" class="btn btn-ghost focusable" data-focus-id="cfg-adv">' + (showAdvancedToken ? 'Hide Advanced Token' : 'Advanced: Access Token') + '</button>' +
@@ -4288,6 +5123,18 @@
       stopPairingSession();
     }
 
+    var ambOpts = bodyEl.querySelectorAll('.ambient-idle-opt');
+    for (var ao = 0; ao < ambOpts.length; ao++) {
+      ambOpts[ao].onclick = function () {
+        var mins = parseInt(this.getAttribute('data-amb-min'), 10) || 0;
+        config.ambientIdleMin = mins;
+        saveConfig(config);
+        resetAmbientIdleTimer();
+        showToast(mins > 0 ? ('Ambient auto-start: ' + mins + ' min') : 'Ambient auto-start disabled');
+        renderCurrentTab(true);
+      };
+    }
+
     document.getElementById('cfg-save-btn').onclick = function () {
       var g2 = document.getElementById('cfg-go2rtc').value.trim().replace(/\/+$/, '');
       var ref = parseInt(document.getElementById('cfg-refresh').value, 10) || 12000;
@@ -4304,7 +5151,8 @@
         authMethod: config.authMethod,
         go2rtcUrl: g2,
         defaultArea: config.defaultArea,
-        cameraRefreshMs: Math.max(5000, ref)
+        cameraRefreshMs: Math.max(5000, ref),
+        ambientIdleMin: config.ambientIdleMin || 0
       });
       showToast('Preferences saved');
     };
@@ -4378,7 +5226,7 @@
     var modal = document.getElementById('detail-modal');
     modal.className = 'modal-backdrop hidden';
     TVNav.setScope(document);
-    var prefix = activeTab === 'home' ? 'home' : (prevType === 'fan' ? 'fan' : 'light');
+    var prefix = activeTab === 'home' ? 'home' : (activeTab === 'rooms' ? 'room' : (prevType === 'fan' ? 'fan' : 'light'));
     if (prevId) {
       if (!TVNav.focusById(prefix + '-adj-' + prevId)) { TVNav.ensureFocus(); }
     }
@@ -4606,6 +5454,43 @@
       };
     }
 
+    var cwBtn = document.getElementById('clock-weather-btn');
+    if (cwBtn) {
+      cwBtn.onclick = function () {
+        switchTab('weather');
+      };
+    }
+
+    var sbAmbBtn = document.getElementById('sidebar-ambient-btn');
+    if (sbAmbBtn) {
+      sbAmbBtn.onclick = function () {
+        openAmbientMode();
+      };
+    }
+
+    var ambOverlay = document.getElementById('ambient-overlay');
+    if (ambOverlay) {
+      ambOverlay.onclick = function () {
+        closeAmbientMode();
+      };
+    }
+
+    document.addEventListener('keydown', function (e) {
+      if (ambientActive) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeAmbientMode();
+        return;
+      }
+      resetAmbientIdleTimer();
+    }, true);
+
+    document.addEventListener('mousemove', function () {
+      if (!ambientActive) { resetAmbientIdleTimer(); }
+    }, false);
+
+    resetAmbientIdleTimer();
+
     var sbDoneBtn = document.getElementById('sidebar-done-btn');
     if (sbDoneBtn) {
       sbDoneBtn.onclick = function () {
@@ -4769,7 +5654,7 @@
     var scrollEl = document.getElementById('content-scroll');
     if (scrollEl) {
       scrollEl.addEventListener('scroll', function () {
-        if ((activeTab !== 'cameras' && activeTab !== 'home') || activeCameraIndex !== -1 || reorderMode) {
+        if ((activeTab !== 'cameras' && activeTab !== 'home' && activeTab !== 'rooms') || activeCameraIndex !== -1 || reorderMode) {
           return;
         }
         if (cameraScrollDebounce) { clearTimeout(cameraScrollDebounce); }
@@ -4789,7 +5674,7 @@
         }
       } else {
         if (client) { client.checkHealth(); }
-        if ((activeTab === 'cameras' || activeTab === 'home') && !reorderMode && cameraEntityIds.length > 0) {
+        if ((activeTab === 'cameras' || activeTab === 'home' || activeTab === 'rooms') && !reorderMode && cameraEntityIds.length > 0) {
           startCameraGridLoop();
         }
       }
@@ -4806,6 +5691,7 @@
         }
       },
       onBack: function () {
+        if (ambientActive) { closeAmbientMode(); return; }
         if (exitModalOpen) { closeExitModal(); return; }
         if (activeCameraIndex !== -1) { closeCameraModal(); return; }
         if (activeModalEntityId) { closeDetailModal(); return; }
@@ -4825,7 +5711,7 @@
         var cur = TVNav.getCurrent();
         var sidebar = document.getElementById('sidebar');
         if (cur && sidebar && !sidebar.contains(cur)) {
-          TVNav.focusById('nav-' + activeTab);
+          TVNav.focusById(activeTab === 'weather' ? 'nav-weather-card' : ('nav-' + activeTab));
           return;
         }
         openExitModal();

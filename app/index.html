@@ -24,19 +24,25 @@
         </div>
       </div>
 
-      <div class="clock-card">
+      <button id="clock-weather-btn" class="clock-card focusable" data-focus-id="nav-weather-card" title="Open Weather &amp; Forecast">
         <div id="clock-display" class="clock-display">--:--</div>
         <div id="date-display" class="date-display">---</div>
         <div id="weather-pill" class="weather-pill hidden">
           <i id="weather-icon" class="mdi mdi-weather-partly-cloudy"></i>
           <span id="weather-text">--</span>
+          <span class="weather-pill-chevron">&rsaquo;</span>
         </div>
-      </div>
+      </button>
 
       <nav id="nav-list" class="nav-list">
         <button class="nav-item focusable" data-focus-id="nav-home" data-tab="home">
           <span class="nav-icon"><i class="mdi mdi-home-variant"></i></span>
           <span class="nav-label">Home</span>
+        </button>
+        <button class="nav-item focusable" data-focus-id="nav-rooms" data-tab="rooms">
+          <span class="nav-icon"><i class="mdi mdi-floor-plan"></i></span>
+          <span class="nav-label">Rooms</span>
+          <span id="badge-rooms" class="nav-badge">0</span>
         </button>
         <button class="nav-item focusable" data-focus-id="nav-lights" data-tab="lights">
           <span class="nav-icon"><i class="mdi mdi-lightbulb-outline"></i></span>
@@ -95,6 +101,9 @@
       </nav>
 
       <div class="sidebar-footer">
+        <button id="sidebar-ambient-btn" class="sidebar-util-btn sidebar-ambient-btn focusable" data-focus-id="sidebar-ambient">
+          <i class="mdi mdi-television-ambient-light"></i> <span>Ambient Mode</span>
+        </button>
         <div id="sidebar-hint" class="remote-hints">Hold item to reorder</div>
         <button id="sidebar-done-btn" class="sidebar-util-btn active hidden focusable" data-focus-id="sidebar-done">
           <i class="mdi mdi-check"></i> <span>Done</span>
@@ -182,6 +191,11 @@
         <button id="exit-confirm-btn" class="btn btn-danger focusable" data-focus-id="exit-confirm">Exit App</button>
       </div>
     </div>
+  </div>
+
+  <!-- Fullscreen Ambient / Wall-Display Mode Overlay -->
+  <div id="ambient-overlay" class="ambient-overlay hidden">
+    <div id="ambient-stage" class="ambient-stage"></div>
   </div>
 
   <!-- Toast Banner -->
