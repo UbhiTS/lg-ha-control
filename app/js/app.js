@@ -1152,8 +1152,14 @@
 
     var mainEl = document.getElementById('main');
     if (mainEl) {
-      var isHomeCockpit = (activeTab === 'home') && (demoMode || config.haToken || config.refreshToken);
-      mainEl.className = isHomeCockpit ? 'main is-home-cockpit' : 'main';
+      var isAuthOk = (demoMode || config.haToken || config.refreshToken);
+      if (activeTab === 'home' && isAuthOk) {
+        mainEl.className = 'main is-home-cockpit';
+      } else if (activeTab === 'rooms' && isAuthOk) {
+        mainEl.className = 'main is-rooms-split';
+      } else {
+        mainEl.className = 'main';
+      }
     }
 
     actionsEl.innerHTML = '';
@@ -2880,23 +2886,41 @@
     }
 
     subEl.textContent = activeRoom.name + ' \u00B7 ' + activeRoom.count + ' device' + (activeRoom.count === 1 ? '' : 's');
+    filterEl.innerHTML = '';
+    filterEl.className = 'filter-bar hidden';
 
-    var pillHtml = '';
+    // Room climate summary lookup for both vertical rail and detail hero bar
+    var climSummaries = getRoomClimateSummaries();
+    var climByRoom = {};
+    for (var cs = 0; cs < climSummaries.length; cs++) {
+      climByRoom[climSummaries[cs].name.toLowerCase()] = climSummaries[cs];
+    }
+    var roomClim = climByRoom[activeRoom.name.toLowerCase()] || null;
+
+    // Build vertical Rooms list bar (left rail)
+    var railHtml = '<div id="rooms-rail" class="rooms-rail">';
     for (var p = 0; p < rooms.length; p++) {
       var rm = rooms[p];
       var isAct = rm.name.toLowerCase() === activeRoom.name.toLowerCase();
-      pillHtml += '<button class="filter-pill focusable' + (isAct ? ' active' : '') + '" data-focus-id="rfilter-' + p + '" data-room-name="' + escapeHtml(rm.name) + '">' + escapeHtml(rm.name) + ' (' + rm.count + ')</button>';
+      var rmLightsOn = 0;
+      for (var rl2 = 0; rl2 < rm.lights.length; rl2++) { if (rm.lights[rl2].state === 'on') { rmLightsOn++; } }
+      var rmClim = climByRoom[rm.name.toLowerCase()];
+      var rmSub = rmLightsOn > 0
+        ? (rmLightsOn + ' on \u00B7 ' + rm.count + ' total')
+        : (rm.count + ' device' + (rm.count === 1 ? '' : 's'));
+      railHtml +=
+        '<button class="room-rail-item focusable' + (isAct ? ' active' : '') + '" data-focus-id="rfilter-' + p + '" data-room-name="' + escapeHtml(rm.name) + '">' +
+          '<div class="room-rail-left">' +
+            '<div class="room-rail-name">' + escapeHtml(rm.name) + '</div>' +
+            '<div class="room-rail-sub">' + escapeHtml(rmSub) + '</div>' +
+          '</div>' +
+          '<div class="room-rail-meta">' +
+            (rmClim && rmClim.temp !== null ? '<span class="room-rail-temp">' + Math.round(rmClim.temp) + '\u00B0</span>' : '') +
+            (rmLightsOn > 0 ? '<span class="room-rail-dot"></span>' : '') +
+          '</div>' +
+        '</button>';
     }
-    filterEl.innerHTML = pillHtml;
-    filterEl.className = 'filter-bar';
-    var rPills = filterEl.querySelectorAll('.filter-pill');
-    for (var rp = 0; rp < rPills.length; rp++) {
-      rPills[rp].onclick = function () {
-        selectedRoomName = this.getAttribute('data-room-name');
-        stopCameraPolling();
-        renderCurrentTab(true);
-      };
-    }
+    railHtml += '</div>';
 
     // Room lights-on list for quick Turn Room Lights Off action
     var roomLightsOnIds = [];
@@ -2916,15 +2940,6 @@
       };
     }
 
-    // Room climate summary + status pills
-    var climSummaries = getRoomClimateSummaries();
-    var roomClim = null;
-    for (var cs = 0; cs < climSummaries.length; cs++) {
-      if (climSummaries[cs].name.toLowerCase() === activeRoom.name.toLowerCase()) {
-        roomClim = climSummaries[cs];
-        break;
-      }
-    }
     var roomFansOn = 0;
     for (var rf = 0; rf < activeRoom.fans.length; rf++) { if (activeRoom.fans[rf].state === 'on') { roomFansOn++; } }
     var roomOpen = 0;
@@ -2948,52 +2963,63 @@
       heroPills += '<span class="room-hero-pill alert"><i class="mdi mdi-door-open"></i>' + roomOpen + ' Open</span>';
     }
 
-    var html = '';
+    var detailHtml = '<div id="rooms-detail-pane" class="rooms-detail-pane">';
     if (heroPills) {
-      html += '<div class="room-hero-bar"><div class="room-hero-stats">' + heroPills + '</div></div>';
+      detailHtml += '<div class="room-hero-bar"><div class="room-hero-stats">' + heroPills + '</div></div>';
     }
 
     if (activeRoom.lights.length > 0 || activeRoom.fans.length > 0) {
-      html += '<div class="home-section-head"><div class="home-section-title">Lights &amp; Fans</div></div><div class="card-grid">';
-      for (var li = 0; li < activeRoom.lights.length; li++) { html += buildLightCardHtml(activeRoom.lights[li], 'room'); }
-      for (var fi = 0; fi < activeRoom.fans.length; fi++) { html += buildFanCardHtml(activeRoom.fans[fi], 'room'); }
-      html += '</div>';
+      detailHtml += '<div class="home-section-head"><div class="home-section-title">Lights &amp; Fans</div></div><div class="card-grid">';
+      for (var li = 0; li < activeRoom.lights.length; li++) { detailHtml += buildLightCardHtml(activeRoom.lights[li], 'room'); }
+      for (var fi = 0; fi < activeRoom.fans.length; fi++) { detailHtml += buildFanCardHtml(activeRoom.fans[fi], 'room'); }
+      detailHtml += '</div>';
     }
     if (activeRoom.climates.length > 0) {
-      html += '<div class="home-section-head"><div class="home-section-title">Climate</div></div><div class="card-grid">';
-      for (var ci = 0; ci < activeRoom.climates.length; ci++) { html += buildClimateCardHtml(activeRoom.climates[ci], 'room'); }
-      html += '</div>';
+      detailHtml += '<div class="home-section-head"><div class="home-section-title">Climate</div></div><div class="card-grid">';
+      for (var ci = 0; ci < activeRoom.climates.length; ci++) { detailHtml += buildClimateCardHtml(activeRoom.climates[ci], 'room'); }
+      detailHtml += '</div>';
     }
     if (activeRoom.media.length > 0) {
-      html += '<div class="home-section-head"><div class="home-section-title">Media</div></div><div class="card-grid">';
-      for (var mi = 0; mi < activeRoom.media.length; mi++) { html += buildMediaCardHtml(activeRoom.media[mi], 'room'); }
-      html += '</div>';
+      detailHtml += '<div class="home-section-head"><div class="home-section-title">Media</div></div><div class="card-grid">';
+      for (var mi = 0; mi < activeRoom.media.length; mi++) { detailHtml += buildMediaCardHtml(activeRoom.media[mi], 'room'); }
+      detailHtml += '</div>';
     }
     if (activeRoom.covers.length > 0 || activeRoom.locks.length > 0 || activeRoom.sensors.length > 0) {
-      html += '<div class="home-section-head"><div class="home-section-title">Doors &amp; Security</div></div><div class="card-grid">';
-      for (var cvi = 0; cvi < activeRoom.covers.length; cvi++) { html += buildCoverCardHtml(activeRoom.covers[cvi], 'room'); }
-      for (var lki = 0; lki < activeRoom.locks.length; lki++) { html += buildLockCardHtml(activeRoom.locks[lki], 'room'); }
+      detailHtml += '<div class="home-section-head"><div class="home-section-title">Doors &amp; Security</div></div><div class="card-grid">';
+      for (var cvi = 0; cvi < activeRoom.covers.length; cvi++) { detailHtml += buildCoverCardHtml(activeRoom.covers[cvi], 'room'); }
+      for (var lki = 0; lki < activeRoom.locks.length; lki++) { detailHtml += buildLockCardHtml(activeRoom.locks[lki], 'room'); }
       for (var sni = 0; sni < activeRoom.sensors.length; sni++) {
         var rst = activeRoom.sensors[sni];
         var rOpen = rst.state === 'on';
         var rdc = rst.attributes ? rst.attributes.device_class : 'door';
         var rico = rdc === 'window' ? (rOpen ? 'window-open-variant' : 'window-closed-variant') : (rOpen ? 'door-open' : 'door-closed');
-        html += '<div class="sensor-chip' + (rOpen ? ' is-open' : '') + '"><div class="sensor-chip-left"><i class="mdi mdi-' + rico + ' sensor-chip-icon"></i><span class="sensor-chip-name">' + escapeHtml(getFriendlyName(rst)) + '</span></div><span class="sensor-chip-state">' + (rOpen ? 'OPEN' : 'CLOSED') + '</span></div>';
+        detailHtml += '<div class="sensor-chip' + (rOpen ? ' is-open' : '') + '"><div class="sensor-chip-left"><i class="mdi mdi-' + rico + ' sensor-chip-icon"></i><span class="sensor-chip-name">' + escapeHtml(getFriendlyName(rst)) + '</span></div><span class="sensor-chip-state">' + (rOpen ? 'OPEN' : 'CLOSED') + '</span></div>';
       }
-      html += '</div>';
+      detailHtml += '</div>';
     }
 
     cameraEntityIds = [];
     if (activeRoom.cameras.length > 0) {
-      html += '<div class="home-section-head"><div class="home-section-title">Cameras</div></div><div class="card-grid">';
+      detailHtml += '<div class="home-section-head"><div class="home-section-title">Cameras</div></div><div class="card-grid">';
       for (var cmi = 0; cmi < activeRoom.cameras.length; cmi++) {
         cameraEntityIds.push(activeRoom.cameras[cmi].entity_id);
-        html += buildCameraCardHtml(activeRoom.cameras[cmi], cmi, 'roomcam');
+        detailHtml += buildCameraCardHtml(activeRoom.cameras[cmi], cmi, 'roomcam');
       }
-      html += '</div>';
+      detailHtml += '</div>';
+    }
+    detailHtml += '</div>';
+
+    bodyEl.innerHTML = '<div class="rooms-split">' + railHtml + detailHtml + '</div>';
+
+    var railBtns = bodyEl.querySelectorAll('.room-rail-item');
+    for (var rp = 0; rp < railBtns.length; rp++) {
+      railBtns[rp].onclick = function () {
+        selectedRoomName = this.getAttribute('data-room-name');
+        stopCameraPolling();
+        renderCurrentTab(true);
+      };
     }
 
-    bodyEl.innerHTML = html;
     bindTileAndClimateControls(bodyEl);
     if (cameraEntityIds.length > 0) {
       startCameraGridLoop();
@@ -4234,7 +4260,7 @@
   }
 
   function isCardInViewport(idx) {
-    var scrollEl = document.getElementById('content-scroll');
+    var scrollEl = document.getElementById('rooms-detail-pane') || document.getElementById('content-scroll');
     var cardEl = document.getElementById('cam-card-' + idx);
     if (!scrollEl || !cardEl) { return true; }
     var sRect = scrollEl.getBoundingClientRect();
