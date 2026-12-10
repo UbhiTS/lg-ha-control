@@ -2163,42 +2163,137 @@
     return html;
   }
 
+  function buildWeatherIconSvg(cond, size) {
+    var c = (cond || 'partlycloudy').toLowerCase();
+    var s = size || 28;
+    if (c === 'sunny') {
+      return '<svg viewBox="0 0 64 64" width="' + s + '" height="' + s + '">' +
+        '<circle cx="32" cy="32" r="13" fill="none" stroke="#f59e0b" stroke-width="3.6"/>' +
+        '<g stroke="#f59e0b" stroke-width="3.4" stroke-linecap="round">' +
+          '<line x1="32" y1="6" x2="32" y2="13"/>' +
+          '<line x1="32" y1="51" x2="32" y2="58"/>' +
+          '<line x1="6" y1="32" x2="13" y2="32"/>' +
+          '<line x1="51" y1="32" x2="58" y2="32"/>' +
+          '<line x1="13.6" y1="13.6" x2="18.6" y2="18.6"/>' +
+          '<line x1="45.4" y1="45.4" x2="50.4" y2="50.4"/>' +
+          '<line x1="50.4" y1="13.6" x2="45.4" y2="18.6"/>' +
+          '<line x1="18.6" y1="45.4" x2="13.6" y2="50.4"/>' +
+        '</g></svg>';
+    }
+    if (c === 'clear-night') {
+      return '<svg viewBox="0 0 64 64" width="' + s + '" height="' + s + '">' +
+        '<path d="M41 12 C28 14 20 26 22 39 C24 50 35 56 46 53 C36 50 32 41 33 31 C34 22 38 16 41 12 Z" fill="none" stroke="#7dd3fc" stroke-width="3.4" stroke-linejoin="round"/>' +
+        '</svg>';
+    }
+    if (c === 'rainy' || c === 'pouring') {
+      return '<svg viewBox="0 0 64 64" width="' + s + '" height="' + s + '">' +
+        '<path d="M32 12 C32 12 18 30 18 40 C18 48 24.3 54 32 54 C39.7 54 46 48 46 40 C46 30 32 12 32 12 Z" fill="none" stroke="#38bdf8" stroke-width="3.6" stroke-linejoin="round"/>' +
+        '</svg>';
+    }
+    if (c === 'partlycloudy') {
+      return '<svg viewBox="0 0 64 64" width="' + s + '" height="' + s + '">' +
+        '<circle cx="24" cy="24" r="8" fill="none" stroke="#f59e0b" stroke-width="3"/>' +
+        '<g stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round">' +
+          '<line x1="24" y1="9" x2="24" y2="12"/><line x1="9" y1="24" x2="12" y2="24"/><line x1="13.5" y1="13.5" x2="16" y2="16"/>' +
+        '</g>' +
+        '<path d="M22 46 H46 C51 46 54 42.5 54 38 C54 33.8 50.8 30.5 46.6 30.2 C45.4 24.6 40.5 20.5 34.6 20.5 C28.2 20.5 23 25.4 22.4 31.6 C18.2 32.2 15 35.6 15 39.8 C15 43.3 18.1 46 22 46 Z" fill="#0e1628" stroke="#cbd5e1" stroke-width="3.2" stroke-linejoin="round"/>' +
+        '</svg>';
+    }
+    if (c === 'lightning' || c === 'lightning-rainy') {
+      return '<svg viewBox="0 0 64 64" width="' + s + '" height="' + s + '">' +
+        '<path d="M18 36 H46 C50.5 36 54 32.6 54 28 C54 23.8 50.8 20.5 46.6 20.2 C45.4 14.6 40.5 10.5 34.6 10.5 C28.2 10.5 23 15.4 22.4 21.6 C18.2 22.2 15 25.6 15 29.8 C15 33.3 15.5 36 18 36 Z" fill="none" stroke="#94a3b8" stroke-width="3.2" stroke-linejoin="round"/>' +
+        '<polygon points="34,34 25,47 32,47 29,58 41,43 34,43" fill="#fbbf24"/>' +
+        '</svg>';
+    }
+    if (c === 'snowy' || c === 'snowy-rainy' || c === 'hail') {
+      return '<svg viewBox="0 0 64 64" width="' + s + '" height="' + s + '">' +
+        '<path d="M18 38 H46 C50.5 38 54 34.6 54 30 C54 25.8 50.8 22.5 46.6 22.2 C45.4 16.6 40.5 12.5 34.6 12.5 C28.2 12.5 23 17.4 22.4 23.6 C18.2 24.2 15 27.6 15 31.8 C15 35.3 15.5 38 18 38 Z" fill="none" stroke="#cbd5e1" stroke-width="3.2" stroke-linejoin="round"/>' +
+        '<circle cx="24" cy="48" r="2.8" fill="#bae6fd"/><circle cx="34" cy="52" r="2.8" fill="#bae6fd"/><circle cx="44" cy="48" r="2.8" fill="#bae6fd"/>' +
+        '</svg>';
+    }
+    // Cloudy / fog / windy fallback
+    return '<svg viewBox="0 0 64 64" width="' + s + '" height="' + s + '">' +
+      '<path d="M18 45 H46 C51 45 54 41.4 54 36.8 C54 32.4 50.8 29 46.6 28.6 C45.4 22.8 40.4 18.5 34.2 18.5 C27.6 18.5 22.2 23.6 21.6 30 C17.2 30.6 14 34.2 14 38.6 C14 42.2 15.8 45 18 45 Z" fill="none" stroke="#94a3b8" stroke-width="3.4" stroke-linejoin="round"/>' +
+      '</svg>';
+  }
+
   function buildCockpitWeatherHtml(now, w, timeStr, fullDateStr) {
     var attrs = w ? (w.attributes || {}) : {};
     var cond = w ? (w.state || '').toLowerCase() : 'partlycloudy';
-    var mdi = getWeatherMdiIcon(cond);
     var condLbl = w ? formatWeatherCondLabel(cond) : 'Weather';
     var tempUnit = attrs.temperature_unit || '\u00B0F';
     var curNum = attrs.temperature !== undefined ? Math.round(attrs.temperature) : null;
     var curStr = curNum !== null ? (curNum + tempUnit) : '--';
 
+    var sunSt = client && client.states ? client.states['sun.sun'] : null;
+    var sunAttrs = sunSt ? (sunSt.attributes || {}) : {};
+    var riseDate = sunAttrs.next_rising ? new Date(sunAttrs.next_rising) : null;
+    var setDate = sunAttrs.next_setting ? new Date(sunAttrs.next_setting) : null;
+    var riseHour = riseDate && !isNaN(riseDate.getTime()) ? riseDate.getHours() + (riseDate.getMinutes() / 60) : 6.8;
+    var setHour = setDate && !isNaN(setDate.getTime()) ? setDate.getHours() + (setDate.getMinutes() / 60) : 17.5;
+
+    function nightAdjustedCond(rawCond, isoStr) {
+      var lc = (rawCond || '').toLowerCase();
+      if (lc !== 'sunny') { return lc; }
+      var dt = isoStr ? new Date(isoStr) : now;
+      if (isNaN(dt.getTime())) { return lc; }
+      var hDec = dt.getHours() + (dt.getMinutes() / 60);
+      return (hDec < riseHour || hDec >= setHour) ? 'clear-night' : 'sunny';
+    }
+
     var daily = (w && weatherForecastCache.entityId === w.entity_id) ? weatherForecastCache.daily : [];
     var hourly = (w && weatherForecastCache.entityId === w.entity_id) ? weatherForecastCache.hourly : [];
 
-    // 6-hour strip (Now + next 5 hours)
+    // Compact details strip (Humidity · Wind · Sunset/Sunrise)
+    var detItems = [];
+    if (attrs.humidity !== undefined) {
+      detItems.push('<span class="cw-det-item"><i class="mdi mdi-water-percent"></i>' + Math.round(attrs.humidity) + '%</span>');
+    }
+    if (attrs.wind_speed !== undefined) {
+      detItems.push('<span class="cw-det-item"><i class="mdi mdi-weather-windy"></i>' + Math.round(attrs.wind_speed) + ' ' + escapeHtml(attrs.wind_speed_unit || 'mph') + '</span>');
+    }
+    if (sunAttrs.next_setting) {
+      var sunIcon = (sunSt && sunSt.state === 'above_horizon') ? 'mdi-weather-sunset-down' : 'mdi-weather-sunset-up';
+      var sunVal = (sunSt && sunSt.state === 'above_horizon') ? formatShortTime(sunAttrs.next_setting) : formatShortTime(sunAttrs.next_rising);
+      detItems.push('<span class="cw-det-item"><i class="mdi ' + sunIcon + '"></i>' + escapeHtml(sunVal) + '</span>');
+    }
+    var detailsHtml = detItems.length > 0 ? '<div class="cw-details-strip">' + detItems.join('') + '</div>' : '';
+
+    // 6-hour strip: Now + next 5 FUTURE hours (skip current/past hour duplicate!)
+    var futureHours = [];
+    var nowMs = now.getTime();
+    for (var fi = 0; fi < hourly.length && futureHours.length < 5; fi++) {
+      var hDt = new Date(hourly[fi].datetime);
+      if (isNaN(hDt.getTime()) || hDt.getTime() > (nowMs + 900000)) {
+        futureHours.push(hourly[fi]);
+      }
+    }
+    if (futureHours.length === 0 && hourly.length > 0) {
+      futureHours = hourly.slice(0, 5);
+    }
+
     var hHtml = '<div class="cw-hourly-row">';
     hHtml +=
       '<div class="cw-hour-item">' +
         '<div class="cw-hour-t">Now</div>' +
-        '<div class="cw-hour-ic' + (cond === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + mdi + '"></i></div>' +
+        '<div class="cw-hour-ic">' + buildWeatherIconSvg(cond, 28) + '</div>' +
         '<div class="cw-hour-v">' + escapeHtml(curStr) + '</div>' +
       '</div>';
-    var hMax = Math.min(5, hourly.length);
-    for (var hi = 0; hi < hMax; hi++) {
-      var hrItem = hourly[hi];
-      var hCond = (hrItem.condition || '').toLowerCase();
+    for (var hi = 0; hi < futureHours.length; hi++) {
+      var hrItem = futureHours[hi];
+      var hCond = nightAdjustedCond(hrItem.condition, hrItem.datetime);
       hHtml +=
         '<div class="cw-hour-item">' +
           '<div class="cw-hour-t">' + escapeHtml(formatHourLabel(hrItem.datetime)) + '</div>' +
-          '<div class="cw-hour-ic' + (hCond === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + getWeatherMdiIcon(hCond) + '"></i></div>' +
+          '<div class="cw-hour-ic">' + buildWeatherIconSvg(hCond, 28) + '</div>' +
           '<div class="cw-hour-v">' + (hrItem.temperature !== undefined ? (Math.round(hrItem.temperature) + tempUnit) : '--') + '</div>' +
         '</div>';
     }
     hHtml += '</div>';
 
-    // 5-day forecast with teal-to-yellow gradient bar & current temp dot on Today
+    // 6-day forecast with teal-to-yellow gradient bar & current temp dot on Today
     var dHtml = '<div class="cw-daily-list">';
-    var dLim = Math.min(5, daily.length);
+    var dLim = Math.min(6, daily.length);
     if (dLim > 0) {
       var minAll = 999;
       var maxAll = -999;
@@ -2215,6 +2310,7 @@
         var dt = new Date(dy.datetime);
         var dLbl = isNaN(dt.getTime()) ? ('D' + (dj + 1)) : dNames[dt.getDay()];
         var dCond = (dy.condition || '').toLowerCase();
+        if (dCond === 'clear-night') { dCond = 'sunny'; }
         var loV = dy.templow !== undefined ? dy.templow : dy.temperature;
         var hiV = dy.temperature;
         var lPct = loV !== undefined ? Math.round(((loV - minAll) / span) * 100) : 0;
@@ -2227,7 +2323,7 @@
         dHtml +=
           '<div class="cw-daily-row">' +
             '<div class="cw-d-day">' + escapeHtml(dLbl) + '</div>' +
-            '<div class="cw-d-ic' + (dCond === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + getWeatherMdiIcon(dCond) + '"></i></div>' +
+            '<div class="cw-d-ic">' + buildWeatherIconSvg(dCond, 23) + '</div>' +
             '<div class="cw-d-lo">' + (loV !== undefined ? (Math.round(loV) + tempUnit) : '--') + '</div>' +
             '<div class="cw-d-track"><div class="cw-d-fill" style="left:' + lPct + '%;width:' + wPct + '%;"></div>' + dotHtml + '</div>' +
             '<div class="cw-d-hi">' + (hiV !== undefined ? (Math.round(hiV) + tempUnit) : '--') + '</div>' +
@@ -2239,18 +2335,19 @@
     dHtml += '</div>';
 
     return (
-      '<button class="cockpit-col-weather focusable" data-focus-id="home-cockpit-weather" data-jump="' + (w ? 'weather' : 'thermostats') + '">' +
+      '<div class="cockpit-col-weather focusable" data-focus-id="home-cockpit-weather" data-jump="' + (w ? 'weather' : 'thermostats') + '">' +
         '<div class="cw-top">' +
-          '<div class="cw-big-icon' + (cond === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + mdi + '"></i></div>' +
+          '<div class="cw-big-icon">' + buildWeatherIconSvg(cond, 92) + '</div>' +
           '<div class="cw-top-right">' +
             '<div class="cw-meta-row"><span><i class="mdi mdi-thermometer" style="color:#94a3b8;margin-right:3px;"></i>' + escapeHtml(curStr) + '</span><span>' + escapeHtml(condLbl) + '</span></div>' +
             '<div id="cw-clock" class="cw-clock">' + escapeHtml(timeStr) + '</div>' +
             '<div class="cw-date"><i class="mdi mdi-calendar-blank"></i>' + escapeHtml(fullDateStr) + '</div>' +
           '</div>' +
         '</div>' +
+        detailsHtml +
         hHtml +
         dHtml +
-      '</button>'
+      '</div>'
     );
   }
 
@@ -2447,7 +2544,7 @@
     var kpiRowHtml =
       '<div class="cockpit-kpi-row">' +
         // KPI 1: Live House Load (24h)
-        '<button class="cockpit-kpi-card focusable" data-focus-id="ckpi-load" data-jump="energy">' +
+        '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-load" data-jump="energy">' +
           '<div>' +
             '<div class="cockpit-kpi-label">Live House Load (24h)</div>' +
             '<div class="cockpit-kpi-val">' + escapeHtml(eSnap.hasEnergy ? formatPower(eSnap.houseKw) : (lightsOn + ' Lights On')) + '</div>' +
@@ -2455,10 +2552,10 @@
             '<div class="cockpit-kpi-sub">' + escapeHtml(batSoc !== null ? ('Battery ' + batSoc + '%') : (eSnap.houseKwh !== null ? ('Today ' + formatKwh(eSnap.houseKwh)) : (allLights.length + ' total lights'))) + '</div>' +
           '</div>' +
           '<div class="cockpit-spark-wrap">' + buildSparklineSvg(loadVals, '#38bdf8', 'spLoad', true) + '</div>' +
-        '</button>' +
+        '</div>' +
 
         // KPI 2: Solar Generation (24h)
-        '<button class="cockpit-kpi-card focusable" data-focus-id="ckpi-solar" data-jump="energy">' +
+        '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-solar" data-jump="energy">' +
           '<div>' +
             '<div class="cockpit-kpi-label">Solar Generation (24h)</div>' +
             '<div class="cockpit-kpi-val">' + escapeHtml(eSnap.solarKwh !== null ? formatKwh(eSnap.solarKwh) : formatPower(eSnap.solarKw)) + '</div>' +
@@ -2466,10 +2563,10 @@
             '<div class="cockpit-kpi-sub">' + escapeHtml(eSnap.forecastTomorrow !== null ? ('Tomorrow forecast ' + formatKwh(eSnap.forecastTomorrow)) : (eSnap.selfPoweredPct !== null ? (eSnap.selfPoweredPct + '% self-powered today') : 'Daily solar production')) + '</div>' +
           '</div>' +
           '<div class="cockpit-spark-wrap">' + buildSparklineSvg(solarVals, '#a3e635', 'spSolar', true) + '</div>' +
-        '</button>' +
+        '</div>' +
 
         // KPI 3: Home Battery (24h)
-        '<button class="cockpit-kpi-card focusable" data-focus-id="ckpi-bat" data-jump="energy">' +
+        '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-bat" data-jump="energy">' +
           '<div>' +
             '<div class="cockpit-kpi-label">Home Battery (24h)</div>' +
             '<div class="cockpit-kpi-val">' + escapeHtml(batSoc !== null ? (batSoc + '%') : (eSnap.gridKw !== null ? formatPower(eSnap.gridKw) : '--')) + '</div>' +
@@ -2477,10 +2574,10 @@
             '<div class="cockpit-kpi-sub">' + escapeHtml(eSnap.batReserve !== null ? ('Backup reserve ' + Math.round(eSnap.batReserve) + '% \u00B7 TOU buffer') : 'Backup storage &amp; TOU buffer') + '</div>' +
           '</div>' +
           '<div class="cockpit-spark-wrap">' + buildSparklineSvg(batVals, '#10b981', 'spBat', true) + '</div>' +
-        '</button>' +
+        '</div>' +
 
         // KPI 4: Indoor Climate (24h)
-        '<button class="cockpit-kpi-card focusable" data-focus-id="ckpi-climate" data-jump="thermostats">' +
+        '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-climate" data-jump="thermostats">' +
           '<div>' +
             '<div class="cockpit-kpi-label">Indoor Climate (24h)</div>' +
             '<div class="cockpit-kpi-val">' + escapeHtml(indoorMean !== null ? (indoorMean.toFixed(1) + tempUnit) : '--') + '</div>' +
@@ -2488,23 +2585,23 @@
             '<div class="cockpit-kpi-sub">' + escapeHtml(climSub) + '</div>' +
           '</div>' +
           '<div class="cockpit-spark-wrap">' + buildSparklineSvg(tempVals, '#06b6d4', 'spClim', false) + '</div>' +
-        '</button>' +
+        '</div>' +
       '</div>';
 
     // 3. BOTTOM 3-COLUMN BENTO ROW: Weather/Clock | Energy Distribution + 4 Vertical Bars | Monthly Calendar
     var centerColHtml = '';
     if (eSnap.hasEnergy) {
       centerColHtml =
-        '<button class="cockpit-col-energy focusable" data-focus-id="home-cockpit-energy" data-jump="energy">' +
+        '<div class="cockpit-col-energy focusable" data-focus-id="home-cockpit-energy" data-jump="energy">' +
           '<div class="ce-flow-pane">' + buildEnergyFlowSvg(eSnap, 'today') + '</div>' +
           buildVerticalPowerBarsHtml(eSnap) +
-        '</button>';
+        '</div>';
     } else {
       centerColHtml =
-        '<button class="cockpit-col-energy focusable" data-focus-id="home-cockpit-energy" data-jump="rooms" style="flex-direction:column;justify-content:center;">' +
+        '<div class="cockpit-col-energy focusable" data-focus-id="home-cockpit-energy" data-jump="rooms" style="flex-direction:column;justify-content:center;">' +
           '<div style="font-size:20px;font-weight:700;margin-bottom:14px;">Room Climate &amp; Devices</div>' +
           buildRoomClimateStripHtml(roomClimates) +
-        '</button>';
+        '</div>';
     }
 
     var mainRowHtml =
