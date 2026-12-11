@@ -2468,10 +2468,49 @@
     var indoorMean = indoorCnt > 0 ? (indoorSum / indoorCnt) : null;
     var tempUnit = (w && w.attributes && w.attributes.temperature_unit) ? w.attributes.temperature_unit : '\u00B0F';
 
-    // Lights ON, Open Doors/Garages, Residents Home
+    // Lights ON, Fans ON, Thermostats ON/Active, Open Doors/Garages, Residents Home
     var allLights = getLightEntities();
     var lightsOn = 0;
     for (var i = 0; i < allLights.length; i++) { if (allLights[i].state === 'on') { lightsOn++; } }
+
+    var allFans = getFanEntities();
+    var fansOn = 0;
+    for (var fi = 0; fi < allFans.length; fi++) { if (allFans[fi].state === 'on') { fansOn++; } }
+
+    var allClimates = getClimateEntities();
+    var hvacOn = 0;
+    var hvacHeating = 0;
+    var hvacCooling = 0;
+    for (var ci = 0; ci < allClimates.length; ci++) {
+      var cst = allClimates[ci];
+      if (cst.state && cst.state !== 'off' && cst.state !== 'unavailable' && cst.state !== 'unknown') {
+        hvacOn++;
+      }
+      var cTi = getClimateTargetInfo(cst);
+      var cAct = getEffectiveHvacAction(cst, cTi);
+      if (cAct === 'heating') { hvacHeating++; }
+      else if (cAct === 'cooling') { hvacCooling++; }
+    }
+    var hvacPillCls = '';
+    var hvacPillIcon = 'mdi-thermometer';
+    var hvacPillLabel = 'HVAC Off';
+    if (hvacHeating > 0 && hvacCooling > 0) {
+      hvacPillCls = 'hvac-heat';
+      hvacPillIcon = 'mdi-thermostat';
+      hvacPillLabel = (hvacHeating + hvacCooling) + ' HVAC Active';
+    } else if (hvacHeating > 0) {
+      hvacPillCls = 'hvac-heat';
+      hvacPillIcon = 'mdi-fire';
+      hvacPillLabel = hvacHeating + ' Heating';
+    } else if (hvacCooling > 0) {
+      hvacPillCls = 'hvac-cool';
+      hvacPillIcon = 'mdi-snowflake';
+      hvacPillLabel = hvacCooling + ' Cooling';
+    } else if (hvacOn > 0) {
+      hvacPillCls = 'hvac-on';
+      hvacPillIcon = 'mdi-thermostat';
+      hvacPillLabel = hvacOn + ' HVAC On';
+    }
 
     var allCovers = getCoverEntities();
     var allLocks = getLockEntities();
@@ -2516,6 +2555,8 @@
           '<button class="cockpit-pill ' + (lightsOn > 0 ? 'lights-on' : '') + ' focusable" data-focus-id="cockpit-lights" data-jump="lights">' +
             '<i class="mdi mdi-lightbulb-on"></i>' + lightsOn + ' Light' + (lightsOn === 1 ? '' : 's') +
           '</button>' +
+          (allFans.length > 0 ? ('<button class="cockpit-pill ' + (fansOn > 0 ? 'fans-on' : '') + ' focusable" data-focus-id="cockpit-fans" data-jump="fans"><i class="mdi mdi-fan"></i>' + fansOn + ' Fan' + (fansOn === 1 ? '' : 's') + '</button>') : '') +
+          (allClimates.length > 0 ? ('<button class="cockpit-pill ' + hvacPillCls + ' focusable" data-focus-id="cockpit-hvac" data-jump="thermostats"><i class="mdi ' + hvacPillIcon + '"></i>' + escapeHtml(hvacPillLabel) + '</button>') : '') +
           (totalPeople > 0 ? '<button class="cockpit-pill home-ppl focusable" data-focus-id="cockpit-people" data-jump="rooms"><i class="mdi mdi-account-group"></i>' + homeResidents + ' Home</button>' : '') +
           (demoMode ? '<button id="cockpit-exit-demo" class="cockpit-pill focusable" data-focus-id="cockpit-exit-demo">Exit Demo</button>' : '') +
         '</div>' +
