@@ -1045,7 +1045,7 @@
     }, Math.max(5000, config.cameraRefreshMs));
   }
 
-  function switchTab(tab) {
+  function switchTab(tab, initialFilter) {
     if (activeTab === 'settings' && tab !== 'settings') {
       stopPairingSession();
     }
@@ -1057,13 +1057,13 @@
     roomReorderMode = false;
     roomPickedName = null;
     roomDragName = null;
-    if (tab === 'lights') { selectedLightFilter = null; }
-    else if (tab === 'fans') { selectedFanFilter = null; }
-    else if (tab === 'thermostats') { selectedThermostatFilter = null; }
-    else if (tab === 'cameras') { selectedCameraFilter = null; }
-    else if (tab === 'media') { selectedMediaFilter = null; }
-    else if (tab === 'security') { selectedSecurityFilter = null; }
-    else if (tab === 'routines') { selectedRoutineFilter = null; }
+    if (tab === 'lights') { selectedLightFilter = initialFilter || null; }
+    else if (tab === 'fans') { selectedFanFilter = initialFilter || null; }
+    else if (tab === 'thermostats') { selectedThermostatFilter = initialFilter || null; }
+    else if (tab === 'cameras') { selectedCameraFilter = initialFilter || null; }
+    else if (tab === 'media') { selectedMediaFilter = initialFilter || null; }
+    else if (tab === 'security') { selectedSecurityFilter = initialFilter || null; }
+    else if (tab === 'routines') { selectedRoutineFilter = initialFilter || null; }
     stopCameraPolling();
     updateNavActiveClass();
     renderCurrentTab(false);
@@ -2549,10 +2549,10 @@
           '<div class="cockpit-sub">' + subItems.join(' \u00B7 ') + '</div>' +
         '</div>' +
         '<div class="cockpit-pills">' +
-          (openCount > 0 ? ('<button class="cockpit-pill open-alert focusable" data-focus-id="cockpit-open" data-jump="security"><i class="mdi mdi-door-open"></i>' + openCount + ' Open</button>') : '') +
-          (lightsOn > 0 ? ('<button class="cockpit-pill lights-on focusable" data-focus-id="cockpit-lights" data-jump="lights"><i class="mdi mdi-lightbulb-on"></i>' + lightsOn + ' Light' + (lightsOn === 1 ? '' : 's') + '</button>') : '') +
-          (fansOn > 0 ? ('<button class="cockpit-pill fans-on focusable" data-focus-id="cockpit-fans" data-jump="fans"><i class="mdi mdi-fan"></i>' + fansOn + ' Fan' + (fansOn === 1 ? '' : 's') + '</button>') : '') +
-          ((hvacHeating > 0 || hvacCooling > 0 || hvacOn > 0) ? ('<button class="cockpit-pill ' + hvacPillCls + ' focusable" data-focus-id="cockpit-hvac" data-jump="thermostats"><i class="mdi ' + hvacPillIcon + '"></i>' + escapeHtml(hvacPillLabel) + '</button>') : '') +
+          (openCount > 0 ? ('<button class="cockpit-pill open-alert focusable" data-focus-id="cockpit-open" data-jump="security" data-jump-filter="__open__"><i class="mdi mdi-door-open"></i>' + openCount + ' Open</button>') : '') +
+          (lightsOn > 0 ? ('<button class="cockpit-pill lights-on focusable" data-focus-id="cockpit-lights" data-jump="lights" data-jump-filter="__on__"><i class="mdi mdi-lightbulb-on"></i>' + lightsOn + ' Light' + (lightsOn === 1 ? '' : 's') + '</button>') : '') +
+          (fansOn > 0 ? ('<button class="cockpit-pill fans-on focusable" data-focus-id="cockpit-fans" data-jump="fans" data-jump-filter="__on__"><i class="mdi mdi-fan"></i>' + fansOn + ' Fan' + (fansOn === 1 ? '' : 's') + '</button>') : '') +
+          ((hvacHeating > 0 || hvacCooling > 0 || hvacOn > 0) ? ('<button class="cockpit-pill ' + hvacPillCls + ' focusable" data-focus-id="cockpit-hvac" data-jump="thermostats" data-jump-filter="__on__"><i class="mdi ' + hvacPillIcon + '"></i>' + escapeHtml(hvacPillLabel) + '</button>') : '') +
           (homeResidents > 0 ? ('<button class="cockpit-pill home-ppl focusable" data-focus-id="cockpit-people" data-jump="rooms"><i class="mdi mdi-account-group"></i>' + homeResidents + ' Home</button>') : '') +
           (demoMode ? '<button id="cockpit-exit-demo" class="cockpit-pill focusable" data-focus-id="cockpit-exit-demo">Exit Demo</button>' : '') +
         '</div>' +
@@ -2657,7 +2657,7 @@
     var jumpBtns = bodyEl.querySelectorAll('[data-jump]');
     for (var jb = 0; jb < jumpBtns.length; jb++) {
       jumpBtns[jb].onclick = function () {
-        switchTab(this.getAttribute('data-jump'));
+        switchTab(this.getAttribute('data-jump'), this.getAttribute('data-jump-filter'));
       };
     }
   }
@@ -2798,7 +2798,8 @@
 
     filterEl.innerHTML =
       '<button class="filter-pill fav-pill focusable' + (selectedFanFilter === '__fav__' ? ' active' : '') + '" data-focus-id="ffilter-0" data-filter="__fav__">\u2605 Favorites (' + favCount + ')</button>' +
-      '<button class="filter-pill focusable' + (selectedFanFilter === '__all__' ? ' active' : '') + '" data-focus-id="ffilter-1" data-filter="__all__">All (' + allFans.length + ')</button>';
+      '<button class="filter-pill focusable' + (selectedFanFilter === '__on__' ? ' active' : '') + '" data-focus-id="ffilter-1" data-filter="__on__">On Now (' + onCount + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedFanFilter === '__all__' ? ' active' : '') + '" data-focus-id="ffilter-2" data-filter="__all__">All (' + allFans.length + ')</button>';
     filterEl.className = 'filter-bar';
     var fPills = filterEl.querySelectorAll('.filter-pill');
     for (var fp = 0; fp < fPills.length; fp++) {
@@ -2810,14 +2811,18 @@
 
     var fans = [];
     for (var fi = 0; fi < allFans.length; fi++) {
-      if (selectedFanFilter === '__all__' || isFavorite(allFans[fi].entity_id)) {
+      if (selectedFanFilter === '__all__' ||
+          (selectedFanFilter === '__fav__' && isFavorite(allFans[fi].entity_id)) ||
+          (selectedFanFilter === '__on__' && allFans[fi].state === 'on')) {
         fans.push(allFans[fi]);
       }
     }
     addReorderButtonsToHeader(actionsEl, 'fans', fans.length);
 
     if (fans.length === 0) {
-      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">No fans in this view</div><div class="empty-state-desc">Tap the star icon on any fan to add it to Favorites, or switch to All above.</div></div>';
+      var fanEmptyTitle = selectedFanFilter === '__on__' ? 'No fans currently running' : 'No fans in this view';
+      var fanEmptyDesc = selectedFanFilter === '__on__' ? 'Switch to All above to turn a fan on.' : 'Tap the star icon on any fan to add it to Favorites, or switch to All above.';
+      bodyEl.innerHTML = '<div class="empty-state"><div class="empty-state-title">' + fanEmptyTitle + '</div><div class="empty-state-desc">' + fanEmptyDesc + '</div></div>';
       return;
     }
 
@@ -3747,6 +3752,13 @@
   /* ==================== THERMOSTATS ==================== */
   function renderThermostatsTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
     var allClimates = getClimateEntities();
+    var onCount = 0;
+    for (var oc = 0; oc < allClimates.length; oc++) {
+      var ost = allClimates[oc];
+      if (ost.state && ost.state !== 'off' && ost.state !== 'unavailable' && ost.state !== 'unknown') {
+        onCount++;
+      }
+    }
     var favCount = countFavoritesIn(allClimates);
     if (selectedThermostatFilter === null) {
       selectedThermostatFilter = favCount > 0 ? '__fav__' : '__all__';
@@ -3755,11 +3767,12 @@
     }
 
     titleEl.textContent = 'Thermostats';
-    subEl.textContent = allClimates.length + ' climate zones';
+    subEl.textContent = onCount + ' of ' + allClimates.length + ' climate zones on';
 
     filterEl.innerHTML =
       '<button class="filter-pill fav-pill focusable' + (selectedThermostatFilter === '__fav__' ? ' active' : '') + '" data-focus-id="tfilter-0" data-filter="__fav__">\u2605 Favorites (' + favCount + ')</button>' +
-      '<button class="filter-pill focusable' + (selectedThermostatFilter === '__all__' ? ' active' : '') + '" data-focus-id="tfilter-1" data-filter="__all__">All (' + allClimates.length + ')</button>';
+      '<button class="filter-pill focusable' + (selectedThermostatFilter === '__on__' ? ' active' : '') + '" data-focus-id="tfilter-1" data-filter="__on__">On Now (' + onCount + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedThermostatFilter === '__all__' ? ' active' : '') + '" data-focus-id="tfilter-2" data-filter="__all__">All (' + allClimates.length + ')</button>';
     filterEl.className = 'filter-bar';
     var tPills = filterEl.querySelectorAll('.filter-pill');
     for (var tp = 0; tp < tPills.length; tp++) {
@@ -3771,8 +3784,12 @@
 
     var climates = [];
     for (var ci = 0; ci < allClimates.length; ci++) {
-      if (selectedThermostatFilter === '__all__' || isFavorite(allClimates[ci].entity_id)) {
-        climates.push(allClimates[ci]);
+      var cst = allClimates[ci];
+      var isOn = cst.state && cst.state !== 'off' && cst.state !== 'unavailable' && cst.state !== 'unknown';
+      if (selectedThermostatFilter === '__all__' ||
+          (selectedThermostatFilter === '__fav__' && isFavorite(cst.entity_id)) ||
+          (selectedThermostatFilter === '__on__' && isOn)) {
+        climates.push(cst);
       }
     }
     addReorderButtonsToHeader(actionsEl, 'thermostats', climates.length);
@@ -3780,7 +3797,9 @@
     var roomClimateHtml = reorderMode ? '' : buildRoomClimateStripHtml(getRoomClimateSummaries());
 
     if (climates.length === 0) {
-      bodyEl.innerHTML = roomClimateHtml + '<div class="empty-state"><div class="empty-state-title">No thermostats in this view</div><div class="empty-state-desc">Tap the star icon on any thermostat to add it to Favorites, or switch to All above.</div></div>';
+      var tEmptyTitle = selectedThermostatFilter === '__on__' ? 'All thermostats are currently off' : 'No thermostats in this view';
+      var tEmptyDesc = selectedThermostatFilter === '__on__' ? 'Switch to All above to turn a thermostat on.' : 'Tap the star icon on any thermostat to add it to Favorites, or switch to All above.';
+      bodyEl.innerHTML = roomClimateHtml + '<div class="empty-state"><div class="empty-state-title">' + tEmptyTitle + '</div><div class="empty-state-desc">' + tEmptyDesc + '</div></div>';
       bindRoomJumpButtons(bodyEl);
       return;
     }
@@ -5191,10 +5210,19 @@
     var sensors = getDoorWindowSensors();
 
     var controllable = covers.concat(locks).concat(alarms);
+    var openCovers = [];
+    for (var oc = 0; oc < covers.length; oc++) {
+      if (covers[oc].state === 'open' || covers[oc].state === 'opening') { openCovers.push(covers[oc]); }
+    }
+    var unlockedLocks = [];
+    for (var ul = 0; ul < locks.length; ul++) {
+      if (locks[ul].state === 'unlocked') { unlockedLocks.push(locks[ul]); }
+    }
     var openSensors = [];
     for (var s = 0; s < sensors.length; s++) {
       if (sensors[s].state === 'on') { openSensors.push(sensors[s]); }
     }
+    var openNowCount = openCovers.length + unlockedLocks.length + openSensors.length;
     var favCount = countFavoritesIn(controllable);
 
     if (selectedSecurityFilter === null) {
@@ -5204,12 +5232,13 @@
     }
 
     titleEl.textContent = 'Doors & Security';
-    subEl.textContent = covers.length + ' garage/cover(s) \u00B7 ' + openSensors.length + ' open door/window sensor(s)';
+    subEl.textContent = covers.length + ' garage/cover(s) \u00B7 ' + openNowCount + ' currently open/unlocked';
 
     filterEl.innerHTML =
       '<button class="filter-pill fav-pill focusable' + (selectedSecurityFilter === '__fav__' ? ' active' : '') + '" data-focus-id="sfilter-0" data-filter="__fav__">\u2605 Favorites (' + favCount + ')</button>' +
-      '<button class="filter-pill focusable' + (selectedSecurityFilter === '__overview__' ? ' active' : '') + '" data-focus-id="sfilter-1" data-filter="__overview__">Garages &amp; Open (' + (controllable.length + openSensors.length) + ')</button>' +
-      '<button class="filter-pill focusable' + (selectedSecurityFilter === '__sensors__' ? ' active' : '') + '" data-focus-id="sfilter-2" data-filter="__sensors__">All Sensors (' + sensors.length + ')</button>';
+      '<button class="filter-pill focusable' + (selectedSecurityFilter === '__open__' ? ' active' : '') + '" data-focus-id="sfilter-1" data-filter="__open__">Open Now (' + openNowCount + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedSecurityFilter === '__overview__' ? ' active' : '') + '" data-focus-id="sfilter-2" data-filter="__overview__">Garages &amp; Open (' + (controllable.length + openSensors.length) + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedSecurityFilter === '__sensors__' ? ' active' : '') + '" data-focus-id="sfilter-3" data-filter="__sensors__">All Sensors (' + sensors.length + ')</button>';
     filterEl.className = 'filter-bar';
     var pills = filterEl.querySelectorAll('.filter-pill');
     for (var p = 0; p < pills.length; p++) {
@@ -5221,12 +5250,33 @@
 
     var controllableIds = [];
     for (var cid = 0; cid < controllable.length; cid++) { controllableIds.push(controllable[cid].entity_id); }
-    if (selectedSecurityFilter !== '__sensors__') {
+    if (selectedSecurityFilter !== '__sensors__' && selectedSecurityFilter !== '__open__') {
       addReorderButtonsToHeader(actionsEl, 'security', controllable.length);
     }
 
     var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cards with Air Mouse, click Move &rarr; Place Here, or use &#9664; &#9654; buttons.</span></div>' : '';
-    if (selectedSecurityFilter === '__fav__' || selectedSecurityFilter === '__overview__') {
+    if (selectedSecurityFilter === '__open__') {
+      if (openNowCount === 0) {
+        html += '<div class="sensor-chip" style="width:100%;max-width:640px;"><div class="sensor-chip-left"><i class="mdi mdi-shield-check sensor-chip-icon"></i><span class="sensor-chip-name">All garages, locks, doors, and windows are closed and secure</span></div><span class="sensor-chip-state">SECURE</span></div>';
+      } else {
+        if (openCovers.length > 0 || unlockedLocks.length > 0) {
+          html += '<div class="home-section-head"><div class="home-section-title">Open Garages &amp; Unlocked Locks</div></div><div class="card-grid">';
+          for (var oci = 0; oci < openCovers.length; oci++) { html += buildCoverCardHtml(openCovers[oci], 'sec'); }
+          for (var uli = 0; uli < unlockedLocks.length; uli++) { html += buildLockCardHtml(unlockedLocks[uli], 'sec'); }
+          html += '</div>';
+        }
+        if (openSensors.length > 0) {
+          html += '<div class="home-section-head"><div class="home-section-title">Open Doors &amp; Windows (' + openSensors.length + ')</div></div><div class="card-grid">';
+          for (var osi = 0; osi < openSensors.length; osi++) {
+            var oSt = openSensors[osi];
+            var oDc = oSt.attributes ? oSt.attributes.device_class : 'door';
+            var oIco = oDc === 'window' ? 'window-open-variant' : 'door-open';
+            html += '<div class="sensor-chip is-open"><div class="sensor-chip-left"><i class="mdi mdi-' + oIco + ' sensor-chip-icon"></i><span class="sensor-chip-name">' + escapeHtml(getFriendlyName(oSt)) + '</span></div><span class="sensor-chip-state">OPEN</span></div>';
+          }
+          html += '</div>';
+        }
+      }
+    } else if (selectedSecurityFilter === '__fav__' || selectedSecurityFilter === '__overview__') {
       var shownCovers = [];
       var shownLocks = [];
       var shownAlarms = [];
