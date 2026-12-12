@@ -2553,7 +2553,7 @@
           (lightsOn > 0 ? ('<button class="cockpit-pill lights-on focusable" data-focus-id="cockpit-lights" data-jump="lights" data-jump-filter="__on__"><i class="mdi mdi-lightbulb-on"></i>' + lightsOn + ' Light' + (lightsOn === 1 ? '' : 's') + '</button>') : '') +
           (fansOn > 0 ? ('<button class="cockpit-pill fans-on focusable" data-focus-id="cockpit-fans" data-jump="fans" data-jump-filter="__on__"><i class="mdi mdi-fan"></i>' + fansOn + ' Fan' + (fansOn === 1 ? '' : 's') + '</button>') : '') +
           ((hvacHeating > 0 || hvacCooling > 0 || hvacOn > 0) ? ('<button class="cockpit-pill ' + hvacPillCls + ' focusable" data-focus-id="cockpit-hvac" data-jump="thermostats" data-jump-filter="__on__"><i class="mdi ' + hvacPillIcon + '"></i>' + escapeHtml(hvacPillLabel) + '</button>') : '') +
-          (homeResidents > 0 ? ('<button class="cockpit-pill home-ppl focusable" data-focus-id="cockpit-people" data-jump="rooms"><i class="mdi mdi-account-group"></i>' + homeResidents + ' Home</button>') : '') +
+          (homeResidents > 0 ? ('<button id="cockpit-people-btn" class="cockpit-pill home-ppl focusable" data-focus-id="cockpit-people"><i class="mdi mdi-account-group"></i>' + homeResidents + ' Home</button>') : '') +
           (demoMode ? '<button id="cockpit-exit-demo" class="cockpit-pill focusable" data-focus-id="cockpit-exit-demo">Exit Demo</button>' : '') +
         '</div>' +
       '</div>';
@@ -2651,6 +2651,8 @@
     bodyEl.innerHTML = bannerHtml + kpiRowHtml + mainRowHtml;
     bodyEl.className = 'content-body';
 
+    var pplBtn = document.getElementById('cockpit-people-btn');
+    if (pplBtn) { pplBtn.onclick = function () { openDetailModal('people', '__people__'); }; }
     var exBtn = document.getElementById('cockpit-exit-demo');
     if (exBtn) { exBtn.onclick = function () { exitDemoMode(); }; }
 
@@ -6087,6 +6089,10 @@
     var modal = document.getElementById('detail-modal');
     modal.className = 'modal-backdrop hidden';
     TVNav.setScope(document);
+    if (prevType === 'people') {
+      if (!TVNav.focusById('cockpit-people')) { TVNav.ensureFocus(); }
+      return;
+    }
     var prefix = activeTab === 'home' ? 'home' : (activeTab === 'rooms' ? 'room' : (prevType === 'fan' ? 'fan' : 'light'));
     if (prevId) {
       if (!TVNav.focusById(prefix + '-adj-' + prevId)) { TVNav.ensureFocus(); }
@@ -6094,16 +6100,79 @@
   }
 
   function renderDetailModal() {
-    if (!activeModalEntityId || !client || !client.states[activeModalEntityId]) { return; }
+    if (!activeModalEntityId || !client) { return; }
     var prevFocusId = TVNav.getCurrentFocusId();
+    var body = document.getElementById('modal-body');
+
+    if (activeModalType === 'people') {
+      var people = [];
+      var homeCnt = 0;
+      for (var pid in client.states) {
+        if (!client.states.hasOwnProperty(pid) || getDomain(pid) !== 'person') { continue; }
+        var pst = client.states[pid];
+        if (!pst || pst.state === 'unavailable') { continue; }
+        people.push(pst);
+        if (pst.state === 'home') { homeCnt++; }
+      }
+      people.sort(function (a, b) {
+        var ah = a.state === 'home' ? 0 : 1;
+        var bh = b.state === 'home' ? 0 : 1;
+        if (ah !== bh) { return ah - bh; }
+        var an = getFriendlyName(a).toLowerCase();
+        var bn = getFriendlyName(b).toLowerCase();
+        return an < bn ? -1 : (an > bn ? 1 : 0);
+      });
+
+      document.getElementById('modal-title').textContent = 'Who\u2019s Home';
+      document.getElementById('modal-subtitle').textContent = homeCnt + ' of ' + people.length + ' resident' + (people.length === 1 ? '' : 's') + ' currently home';
+
+      var pHtml = '<div class="people-modal-list">';
+      for (var pi = 0; pi < people.length; pi++) {
+        var pr = people[pi];
+        var pName = getFriendlyName(pr);
+        var isHome = pr.state === 'home';
+        var pStateLbl = isHome ? 'Home' : (pr.state === 'not_home' ? 'Away' : (pr.state === 'unknown' ? 'Unknown' : pr.state));
+        var pAttrs = pr.attributes || {};
+        var pPic = pAttrs.entity_picture;
+        var avatarHtml = escapeHtml(pName.charAt(0).toUpperCase());
+        if (pPic && typeof pPic === 'string') {
+          var pUrl = (pPic.indexOf('http://') === 0 || pPic.indexOf('https://') === 0) ? pPic : (pPic.indexOf('/') === 0 ? (client.haUrl + pPic) : '');
+          if (isSafeUrl(pUrl)) {
+            avatarHtml = '<img src="' + escapeHtml(pUrl) + '" alt="" onerror="this.style.display=\'none\'">';
+          }
+        }
+        var pMeta = '';
+        if (pr.last_changed) {
+          var diffMin = Math.max(0, Math.round((new Date().getTime() - new Date(pr.last_changed).getTime()) / 60000));
+          if (!isNaN(diffMin)) {
+            pMeta = diffMin < 2 ? 'Just now' : (diffMin < 60 ? (diffMin + 'm ago') : (Math.floor(diffMin / 60) + 'h ' + (diffMin % 60) + 'm ago'));
+          }
+        }
+        pHtml +=
+          '<div class="people-modal-row' + (isHome ? ' is-home' : '') + '">' +
+            '<div class="people-modal-left">' +
+              '<div class="people-avatar">' + avatarHtml + '</div>' +
+              '<div>' +
+                '<div class="people-name">' + escapeHtml(pName) + '</div>' +
+                (pMeta ? '<div class="people-meta">' + escapeHtml(pStateLbl + ' \u00B7 ' + pMeta) + '</div>' : '') +
+              '</div>' +
+            '</div>' +
+            '<div class="people-badge">' + escapeHtml(pStateLbl) + '</div>' +
+          '</div>';
+      }
+      pHtml += '</div>';
+      body.innerHTML = people.length > 0 ? pHtml : '<div style="color:#94a3b8;font-size:18px;padding:12px 0;">No person entities configured in Home Assistant.</div>';
+      if (prevFocusId) { TVNav.focusById(prevFocusId); }
+      return;
+    }
+
+    if (!client.states[activeModalEntityId]) { return; }
     var st = client.states[activeModalEntityId];
     var attrs = st.attributes || {};
     var isOn = st.state === 'on';
 
     document.getElementById('modal-title').textContent = getFriendlyName(st);
     document.getElementById('modal-subtitle').textContent = client.getAreaName(st.entity_id) + ' \u00B7 ' + st.state.toUpperCase();
-
-    var body = document.getElementById('modal-body');
 
     if (activeModalType === 'light') {
       var curBri = isOn && attrs.brightness !== undefined && attrs.brightness !== null
