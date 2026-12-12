@@ -2549,15 +2549,11 @@
           '<div class="cockpit-sub">' + subItems.join(' \u00B7 ') + '</div>' +
         '</div>' +
         '<div class="cockpit-pills">' +
-          '<button class="cockpit-pill ' + (openCount > 0 ? 'open-alert' : 'secure-ok') + ' focusable" data-focus-id="cockpit-open" data-jump="security">' +
-            '<i class="mdi ' + (openCount > 0 ? 'mdi-door-open' : 'mdi-shield-check') + '"></i>' + (openCount > 0 ? (openCount + ' Open') : 'All Closed') +
-          '</button>' +
-          '<button class="cockpit-pill ' + (lightsOn > 0 ? 'lights-on' : '') + ' focusable" data-focus-id="cockpit-lights" data-jump="lights">' +
-            '<i class="mdi mdi-lightbulb-on"></i>' + lightsOn + ' Light' + (lightsOn === 1 ? '' : 's') +
-          '</button>' +
-          (allFans.length > 0 ? ('<button class="cockpit-pill ' + (fansOn > 0 ? 'fans-on' : '') + ' focusable" data-focus-id="cockpit-fans" data-jump="fans"><i class="mdi mdi-fan"></i>' + fansOn + ' Fan' + (fansOn === 1 ? '' : 's') + '</button>') : '') +
-          (allClimates.length > 0 ? ('<button class="cockpit-pill ' + hvacPillCls + ' focusable" data-focus-id="cockpit-hvac" data-jump="thermostats"><i class="mdi ' + hvacPillIcon + '"></i>' + escapeHtml(hvacPillLabel) + '</button>') : '') +
-          (totalPeople > 0 ? '<button class="cockpit-pill home-ppl focusable" data-focus-id="cockpit-people" data-jump="rooms"><i class="mdi mdi-account-group"></i>' + homeResidents + ' Home</button>' : '') +
+          (openCount > 0 ? ('<button class="cockpit-pill open-alert focusable" data-focus-id="cockpit-open" data-jump="security"><i class="mdi mdi-door-open"></i>' + openCount + ' Open</button>') : '') +
+          (lightsOn > 0 ? ('<button class="cockpit-pill lights-on focusable" data-focus-id="cockpit-lights" data-jump="lights"><i class="mdi mdi-lightbulb-on"></i>' + lightsOn + ' Light' + (lightsOn === 1 ? '' : 's') + '</button>') : '') +
+          (fansOn > 0 ? ('<button class="cockpit-pill fans-on focusable" data-focus-id="cockpit-fans" data-jump="fans"><i class="mdi mdi-fan"></i>' + fansOn + ' Fan' + (fansOn === 1 ? '' : 's') + '</button>') : '') +
+          ((hvacHeating > 0 || hvacCooling > 0 || hvacOn > 0) ? ('<button class="cockpit-pill ' + hvacPillCls + ' focusable" data-focus-id="cockpit-hvac" data-jump="thermostats"><i class="mdi ' + hvacPillIcon + '"></i>' + escapeHtml(hvacPillLabel) + '</button>') : '') +
+          (homeResidents > 0 ? ('<button class="cockpit-pill home-ppl focusable" data-focus-id="cockpit-people" data-jump="rooms"><i class="mdi mdi-account-group"></i>' + homeResidents + ' Home</button>') : '') +
           (demoMode ? '<button id="cockpit-exit-demo" class="cockpit-pill focusable" data-focus-id="cockpit-exit-demo">Exit Demo</button>' : '') +
         '</div>' +
       '</div>';
