@@ -166,8 +166,44 @@
     this._addEntity('sensor.demo_kitchen_humidity', '48', { friendly_name: 'Kitchen Humidity', device_class: 'humidity', unit_of_measurement: '%' }, 'kitchen');
     this._addEntity('sensor.demo_bedroom_humidity', '44', { friendly_name: 'Master Bedroom Humidity', device_class: 'humidity', unit_of_measurement: '%' }, 'master_bedroom');
     this._addEntity('sensor.demo_garage_temp', '66', { friendly_name: 'Garage Temperature', device_class: 'temperature', unit_of_measurement: '\u00B0F' }, 'garage');
-    this._addEntity('person.demo_alex', 'home', { friendly_name: 'Alex' }, null);
-    this._addEntity('person.demo_sam', 'home', { friendly_name: 'Sam' }, null);
+    this._addEntity('zone.home', 'zoning', { friendly_name: 'Home', latitude: 37.3346, longitude: -122.0090 }, null);
+    this.devices.demo_alex_phone_dev = { id: 'demo_alex_phone_dev', name: 'Alex\u2019s iPhone', manufacturer: 'Apple', model: 'iPhone 16 Pro' };
+    this.devices.demo_sam_phone_dev = { id: 'demo_sam_phone_dev', name: 'Sam\u2019s Pixel', manufacturer: 'Google', model: 'Pixel 9 Pro' };
+    this._addEntity('person.demo_alex', 'home', {
+      friendly_name: 'Alex',
+      source: 'device_tracker.demo_alex_phone',
+      device_trackers: ['device_tracker.demo_alex_phone'],
+      latitude: 37.3346,
+      longitude: -122.0090,
+      gps_accuracy: 8
+    }, null);
+    this._addEntity('person.demo_sam', 'not_home', {
+      friendly_name: 'Sam',
+      source: 'device_tracker.demo_sam_phone',
+      device_trackers: ['device_tracker.demo_sam_phone'],
+      latitude: 37.3620,
+      longitude: -122.0310,
+      gps_accuracy: 15
+    }, null);
+    var demoTrackerDefs = [
+      ['device_tracker.demo_alex_phone', 'home', { friendly_name: 'Alex\u2019s iPhone', source_type: 'gps', battery_level: 88, latitude: 37.3346, longitude: -122.0090, gps_accuracy: 8 }, 'demo_alex_phone_dev'],
+      ['sensor.demo_alex_phone_battery_level', '88', { friendly_name: 'Battery Level', unit_of_measurement: '%', device_class: 'battery' }, 'demo_alex_phone_dev'],
+      ['sensor.demo_alex_phone_battery_state', 'Charging', { friendly_name: 'Battery State' }, 'demo_alex_phone_dev'],
+      ['sensor.demo_alex_phone_connection_type', 'Wi-Fi', { friendly_name: 'Connection Type' }, 'demo_alex_phone_dev'],
+      ['sensor.demo_alex_phone_ssid', 'HomeMesh-5G', { friendly_name: 'SSID' }, 'demo_alex_phone_dev'],
+      ['sensor.demo_alex_phone_activity', 'Stationary', { friendly_name: 'Activity' }, 'demo_alex_phone_dev'],
+      ['device_tracker.demo_sam_phone', 'not_home', { friendly_name: 'Sam\u2019s Pixel', source_type: 'gps', battery_level: 62, latitude: 37.3620, longitude: -122.0310, gps_accuracy: 15 }, 'demo_sam_phone_dev'],
+      ['sensor.demo_sam_phone_battery_level', '62', { friendly_name: 'Battery Level', unit_of_measurement: '%', device_class: 'battery' }, 'demo_sam_phone_dev'],
+      ['sensor.demo_sam_phone_battery_state', 'Not Charging', { friendly_name: 'Battery State' }, 'demo_sam_phone_dev'],
+      ['sensor.demo_sam_phone_connection_type', 'Cellular', { friendly_name: 'Connection Type' }, 'demo_sam_phone_dev'],
+      ['sensor.demo_sam_phone_geocoded_location', '10400 De Anza Blvd\nCupertino CA 95014', { friendly_name: 'Geocoded Location' }, 'demo_sam_phone_dev'],
+      ['sensor.demo_sam_phone_activity', 'Automotive', { friendly_name: 'Activity' }, 'demo_sam_phone_dev']
+    ];
+    for (var ti = 0; ti < demoTrackerDefs.length; ti++) {
+      var td = demoTrackerDefs[ti];
+      this.states[td[0]] = { entity_id: td[0], state: td[1], attributes: td[2], last_changed: new Date(nowMs - (ti * 180000)).toISOString() };
+      this.entities[td[0]] = { entity_id: td[0], area_id: null, device_id: td[3], disabled_by: null, hidden_by: null };
+    }
     this._addEntity('calendar.demo_family', 'off', { friendly_name: 'Family' }, null);
     this._addEntity('calendar.demo_birthdays', 'off', { friendly_name: 'Birthdays' }, null);
     this._addEntity('calendar.demo_holidays', 'off', { friendly_name: 'Holidays' }, null);

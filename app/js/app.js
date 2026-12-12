@@ -28,7 +28,7 @@
   var roomDragName = null;
   var longPressTimer = null;
   var suppressNextClick = false;
-  var DEFAULT_SIDEBAR_ORDER = ['home', 'rooms', 'lights', 'fans', 'thermostats', 'energy', 'cameras', 'media', 'security', 'routines', 'vacuum', 'notifications', 'settings'];
+  var DEFAULT_SIDEBAR_ORDER = ['home', 'rooms', 'lights', 'fans', 'thermostats', 'energy', 'cameras', 'media', 'security', 'people', 'routines', 'vacuum', 'notifications', 'settings'];
 
   var selectedRoomName = null;
   var selectedLightFilter = null;
@@ -37,6 +37,7 @@
   var selectedCameraFilter = null;
   var selectedMediaFilter = null;
   var selectedSecurityFilter = null;
+  var selectedPeopleFilter = null;
   var selectedRoutineFilter = null;
   var notificationsList = [];
 
@@ -76,6 +77,7 @@
   var energyEntitySet = {};
   var energyFlowMode = 'live'; // 'live' | 'today'
   var climateSensorSet = {};
+  var peopleSensorSet = {};
   var weatherForecastCache = { entityId: null, daily: [], hourly: [], fetchedAt: 0 };
   var weatherForecastFetching = false;
   var stats24hCache = {};
@@ -790,6 +792,19 @@
       bSec.className = 'nav-badge' + (garageOpen ? ' badge-alert has-alert' : (openCount > 0 ? ' has-active' : ''));
     }
 
+    var peopleList = getPersonEntities();
+    var trackedDevices = getTrackedDeviceEntities();
+    setNavVisible('people', peopleList.length > 0 || trackedDevices.length > 0);
+    var pplHomeCount = 0;
+    for (var pi = 0; pi < peopleList.length; pi++) {
+      if (peopleList[pi].state === 'home') { pplHomeCount++; }
+    }
+    var bPpl = document.getElementById('badge-people');
+    if (bPpl) {
+      bPpl.textContent = '' + (peopleList.length > 0 ? pplHomeCount : trackedDevices.length);
+      bPpl.className = 'nav-badge' + (pplHomeCount > 0 ? ' has-active' : '');
+    }
+
     var routines = getRoutineEntities();
     setNavVisible('routines', routines.length > 0);
     var bRout = document.getElementById('badge-routines');
@@ -1063,6 +1078,7 @@
     else if (tab === 'cameras') { selectedCameraFilter = initialFilter || null; }
     else if (tab === 'media') { selectedMediaFilter = initialFilter || null; }
     else if (tab === 'security') { selectedSecurityFilter = initialFilter || null; }
+    else if (tab === 'people') { selectedPeopleFilter = initialFilter || null; }
     else if (tab === 'routines') { selectedRoutineFilter = initialFilter || null; }
     stopCameraPolling();
     updateNavActiveClass();
@@ -1074,14 +1090,15 @@
     if (dom === 'light' || dom === 'fan' || dom === 'switch' || dom === 'climate' ||
         dom === 'camera' || dom === 'media_player' || dom === 'cover' || dom === 'lock' ||
         dom === 'alarm_control_panel' || dom === 'scene' || dom === 'script' ||
-        dom === 'vacuum' || dom === 'weather' || dom === 'person' || dom === 'sun') {
+        dom === 'vacuum' || dom === 'weather' || dom === 'person' || dom === 'device_tracker' || dom === 'sun') {
       return true;
     }
     if (dom === 'binary_sensor') {
+      if (peopleSensorSet[entityId]) { return true; }
       var dc = st && st.attributes ? st.attributes.device_class : '';
       return dc === 'door' || dc === 'window' || dc === 'garage_door' || dc === 'opening';
     }
-    if (dom === 'sensor' && (energyEntitySet[entityId] || climateSensorSet[entityId])) {
+    if (dom === 'sensor' && (energyEntitySet[entityId] || climateSensorSet[entityId] || peopleSensorSet[entityId])) {
       return true;
     }
     return false;
@@ -1099,11 +1116,15 @@
       return dom === 'weather' || dom === 'sun' || dom === 'climate' || !!climateSensorSet[entityId];
     }
     if (activeTab === 'rooms') {
-      return dom !== 'camera' && dom !== 'weather' && dom !== 'person' && dom !== 'sun' &&
+      return dom !== 'camera' && dom !== 'weather' && dom !== 'person' && dom !== 'device_tracker' && dom !== 'sun' &&
         (dom !== 'sensor' || !!climateSensorSet[entityId]);
     }
     if (activeTab === 'home') {
-      return dom !== 'camera' && dom !== 'sun' && (dom !== 'sensor' || !!energyEntitySet[entityId] || !!climateSensorSet[entityId]);
+      return dom !== 'camera' && dom !== 'sun' && dom !== 'device_tracker' &&
+        (dom !== 'sensor' || !!energyEntitySet[entityId] || !!climateSensorSet[entityId]);
+    }
+    if (activeTab === 'people') {
+      return dom === 'person' || dom === 'device_tracker' || !!peopleSensorSet[entityId];
     }
     if (activeTab === 'lights') { return dom === 'light' || dom === 'switch'; }
     if (activeTab === 'fans') { return dom === 'fan' || dom === 'switch'; }
@@ -1219,6 +1240,8 @@
       renderMediaTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
     } else if (activeTab === 'security') {
       renderSecurityTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
+    } else if (activeTab === 'people') {
+      renderPeopleTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
     } else if (activeTab === 'routines') {
       renderRoutinesTab(titleEl, subEl, actionsEl, filterEl, bodyEl);
     } else if (activeTab === 'vacuum') {
@@ -2553,7 +2576,7 @@
           (lightsOn > 0 ? ('<button class="cockpit-pill lights-on focusable" data-focus-id="cockpit-lights" data-jump="lights" data-jump-filter="__on__"><i class="mdi mdi-lightbulb-on"></i>' + lightsOn + ' Light' + (lightsOn === 1 ? '' : 's') + '</button>') : '') +
           (fansOn > 0 ? ('<button class="cockpit-pill fans-on focusable" data-focus-id="cockpit-fans" data-jump="fans" data-jump-filter="__on__"><i class="mdi mdi-fan"></i>' + fansOn + ' Fan' + (fansOn === 1 ? '' : 's') + '</button>') : '') +
           ((hvacHeating > 0 || hvacCooling > 0 || hvacOn > 0) ? ('<button class="cockpit-pill ' + hvacPillCls + ' focusable" data-focus-id="cockpit-hvac" data-jump="thermostats" data-jump-filter="__on__"><i class="mdi ' + hvacPillIcon + '"></i>' + escapeHtml(hvacPillLabel) + '</button>') : '') +
-          (homeResidents > 0 ? ('<button id="cockpit-people-btn" class="cockpit-pill home-ppl focusable" data-focus-id="cockpit-people"><i class="mdi mdi-account-group"></i>' + homeResidents + ' Home</button>') : '') +
+          (homeResidents > 0 ? ('<button id="cockpit-people-btn" class="cockpit-pill home-ppl focusable" data-focus-id="cockpit-people" data-jump="people" data-jump-filter="__home__"><i class="mdi mdi-account-group"></i>' + homeResidents + ' Home</button>') : '') +
           (demoMode ? '<button id="cockpit-exit-demo" class="cockpit-pill focusable" data-focus-id="cockpit-exit-demo">Exit Demo</button>' : '') +
         '</div>' +
       '</div>';
@@ -2651,8 +2674,6 @@
     bodyEl.innerHTML = bannerHtml + kpiRowHtml + mainRowHtml;
     bodyEl.className = 'content-body';
 
-    var pplBtn = document.getElementById('cockpit-people-btn');
-    if (pplBtn) { pplBtn.onclick = function () { openDetailModal('people', '__people__'); }; }
     var exBtn = document.getElementById('cockpit-exit-demo');
     if (exBtn) { exBtn.onclick = function () { exitDemoMode(); }; }
 
@@ -5332,6 +5353,548 @@
     bindReorderInteractions(bodyEl, 'security', controllableIds);
   }
 
+  /* ==================== PEOPLE & DEVICES BLADE (v2.1.0) ==================== */
+  function getPersonEntities() {
+    var list = [];
+    if (!client || !client.states) { return list; }
+    for (var id in client.states) {
+      if (!client.states.hasOwnProperty(id) || getDomain(id) !== 'person') { continue; }
+      var st = client.states[id];
+      if (!st || st.state === 'unavailable') { continue; }
+      var reg = client.entities ? client.entities[id] : null;
+      if (reg && (reg.disabled_by || reg.hidden_by)) { continue; }
+      list.push(st);
+    }
+    list.sort(function (a, b) {
+      var rankA = a.state === 'home' ? 0 : (a.state === 'unknown' ? 2 : 1);
+      var rankB = b.state === 'home' ? 0 : (b.state === 'unknown' ? 2 : 1);
+      if (rankA !== rankB) { return rankA - rankB; }
+      var an = getFriendlyName(a).toLowerCase();
+      var bn = getFriendlyName(b).toLowerCase();
+      return an < bn ? -1 : (an > bn ? 1 : 0);
+    });
+    return list;
+  }
+
+  function getTrackedDeviceEntities() {
+    var list = [];
+    if (!client || !client.states) { return list; }
+
+    // Collect tracker IDs referenced by any person entity so they are always included
+    var personReferenced = {};
+    var people = getPersonEntities();
+    for (var p = 0; p < people.length; p++) {
+      var pa = people[p].attributes || {};
+      if (pa.source) { personReferenced[pa.source] = true; }
+      if (pa.device_trackers && pa.device_trackers.length) {
+        for (var t = 0; t < pa.device_trackers.length; t++) {
+          personReferenced[pa.device_trackers[t]] = true;
+        }
+      }
+    }
+
+    for (var id in client.states) {
+      if (!client.states.hasOwnProperty(id) || getDomain(id) !== 'device_tracker') { continue; }
+      var st = client.states[id];
+      if (!st || st.state === 'unavailable') { continue; }
+      var reg = client.entities ? client.entities[id] : null;
+      if (reg && (reg.disabled_by || reg.hidden_by)) { continue; }
+      var attrs = st.attributes || {};
+      var isGps = attrs.source_type === 'gps';
+      var hasCoords = typeof attrs.latitude === 'number' && typeof attrs.longitude === 'number';
+      var hasBat = attrs.battery_level !== undefined && attrs.battery_level !== null;
+      if (!isGps && !hasCoords && !hasBat && !personReferenced[id]) { continue; }
+      list.push(st);
+    }
+
+    list.sort(function (a, b) {
+      var rankA = a.state === 'home' ? 0 : (a.state === 'unknown' ? 2 : 1);
+      var rankB = b.state === 'home' ? 0 : (b.state === 'unknown' ? 2 : 1);
+      if (rankA !== rankB) { return rankA - rankB; }
+      var an = getFriendlyName(a).toLowerCase();
+      var bn = getFriendlyName(b).toLowerCase();
+      return an < bn ? -1 : (an > bn ? 1 : 0);
+    });
+    return list;
+  }
+
+  function formatRelativeTime(isoStr) {
+    if (!isoStr) { return ''; }
+    var ts = new Date(isoStr).getTime();
+    if (isNaN(ts)) { return ''; }
+    var diffSec = Math.max(0, Math.round((new Date().getTime() - ts) / 1000));
+    if (diffSec < 90) { return 'Just now'; }
+    var diffMin = Math.round(diffSec / 60);
+    if (diffMin < 60) { return diffMin + 'm ago'; }
+    var hrs = Math.floor(diffMin / 60);
+    var remMin = diffMin % 60;
+    if (hrs < 24) { return remMin > 0 ? (hrs + 'h ' + remMin + 'm ago') : (hrs + 'h ago'); }
+    var days = Math.floor(hrs / 24);
+    return days + 'd ago';
+  }
+
+  function calcDistanceFromHome(lat, lon) {
+    if (typeof lat !== 'number' || typeof lon !== 'number' || !client || !client.states) { return null; }
+    var homeZone = client.states['zone.home'];
+    if (!homeZone || !homeZone.attributes) { return null; }
+    var hLat = homeZone.attributes.latitude;
+    var hLon = homeZone.attributes.longitude;
+    if (typeof hLat !== 'number' || typeof hLon !== 'number') { return null; }
+    var toRad = Math.PI / 180;
+    var dLat = (lat - hLat) * toRad;
+    var dLon = (lon - hLon) * toRad;
+    var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(hLat * toRad) * Math.cos(lat * toRad) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return 3958.8 * c; // miles
+  }
+
+  function formatDistanceLabel(miles, isHome) {
+    if (miles === null || isNaN(miles)) { return isHome ? 'At Home' : ''; }
+    if (isHome && miles < 0.15) { return 'At Home'; }
+    if (miles < 0.2) {
+      var ft = Math.round(miles * 5280);
+      return ft < 60 ? 'At Home' : (ft + ' ft away');
+    }
+    return (miles < 10 ? miles.toFixed(1) : Math.round(miles)) + ' mi away';
+  }
+
+  function formatPresenceState(stateStr) {
+    if (!stateStr || stateStr === 'unknown') { return 'Unknown'; }
+    if (stateStr === 'home') { return 'Home'; }
+    if (stateStr === 'not_home') { return 'Away'; }
+    return stateStr.charAt(0).toUpperCase() + stateStr.slice(1);
+  }
+
+  function getTrackerDeviceTelemetry(trackerId) {
+    var info = {
+      trackerId: trackerId || '',
+      deviceName: '',
+      modelLabel: '',
+      battery: null,
+      batteryState: '',
+      isCharging: false,
+      connectionType: '',
+      ssid: '',
+      geocodedLocation: '',
+      activity: '',
+      focusActive: false,
+      focusName: '',
+      steps: null,
+      lat: null,
+      lon: null,
+      gpsAccuracy: null,
+      lastUpdated: ''
+    };
+    if (!trackerId || !client || !client.states) { return info; }
+
+    var st = client.states[trackerId];
+    var attrs = st && st.attributes ? st.attributes : {};
+    if (st) {
+      info.deviceName = getFriendlyName(st);
+      info.lastUpdated = st.last_updated || st.last_changed || '';
+    }
+    if (attrs.battery_level !== undefined && attrs.battery_level !== null && !isNaN(parseFloat(attrs.battery_level))) {
+      info.battery = Math.round(parseFloat(attrs.battery_level));
+    }
+    if (typeof attrs.latitude === 'number' && typeof attrs.longitude === 'number') {
+      info.lat = attrs.latitude;
+      info.lon = attrs.longitude;
+    }
+    if (typeof attrs.gps_accuracy === 'number' && !isNaN(attrs.gps_accuracy)) {
+      info.gpsAccuracy = Math.round(attrs.gps_accuracy);
+    }
+
+    var reg = client.entities ? client.entities[trackerId] : null;
+    var did = reg ? reg.device_id : null;
+    if (did && client.devices && client.devices[did]) {
+      var dev = client.devices[did];
+      if (dev.name_by_user || dev.name) {
+        info.deviceName = dev.name_by_user || dev.name;
+      }
+      var mfg = dev.manufacturer || '';
+      var mdl = dev.model || '';
+      if (mfg && mdl) {
+        info.modelLabel = mdl.toLowerCase().indexOf(mfg.toLowerCase()) === 0 ? mdl : (mfg + ' ' + mdl);
+      } else {
+        info.modelLabel = mdl || mfg;
+      }
+    }
+
+    if (did && client.entities) {
+      for (var sid in client.entities) {
+        if (!client.entities.hasOwnProperty(sid)) { continue; }
+        var sReg = client.entities[sid];
+        if (!sReg || sReg.device_id !== did || sReg.disabled_by || sReg.hidden_by) { continue; }
+        var sSt = client.states[sid];
+        if (!sSt || sSt.state === 'unavailable' || sSt.state === 'unknown') { continue; }
+        var sDom = getDomain(sid);
+        if (sDom !== 'sensor' && sDom !== 'binary_sensor') { continue; }
+        var sAttrs = sSt.attributes || {};
+        var sVal = String(sSt.state).trim();
+
+        if (sDom === 'sensor') {
+          if (sAttrs.device_class === 'battery' || /battery_level$/i.test(sid)) {
+            var bNum = parseFloat(sVal);
+            if (!isNaN(bNum)) {
+              info.battery = Math.round(bNum);
+              peopleSensorSet[sid] = true;
+            }
+          } else if (/battery_state$|charger_type$/i.test(sid)) {
+            info.batteryState = sVal;
+            if (/charg|full/i.test(sVal) && !/not\s*charg|discharg|none/i.test(sVal)) {
+              info.isCharging = true;
+            }
+            peopleSensorSet[sid] = true;
+          } else if (/connection_type$/i.test(sid)) {
+            info.connectionType = sVal;
+            peopleSensorSet[sid] = true;
+          } else if (/ssid$/i.test(sid) && !/bssid$/i.test(sid)) {
+            if (sVal && !/not\s*connected|<not\s*connected>/i.test(sVal)) {
+              info.ssid = sVal;
+            }
+            peopleSensorSet[sid] = true;
+          } else if (/geocoded_location$/i.test(sid)) {
+            var geoClean = sVal.replace(/\r?\n+/g, ', ').replace(/\s*,\s*,/g, ',').replace(/\s+/g, ' ').trim();
+            if (geoClean) { info.geocodedLocation = geoClean; }
+            peopleSensorSet[sid] = true;
+          } else if (/activity$/i.test(sid)) {
+            if (sVal && sVal.toLowerCase() !== 'unknown') { info.activity = sVal; }
+            peopleSensorSet[sid] = true;
+          } else if (/focus_name$/i.test(sid)) {
+            if (sVal && sVal.toLowerCase() !== 'none') { info.focusName = sVal; }
+            peopleSensorSet[sid] = true;
+          } else if (/steps$/i.test(sid)) {
+            var stNum = parseInt(sVal, 10);
+            if (!isNaN(stNum) && stNum > 0) { info.steps = stNum; }
+            peopleSensorSet[sid] = true;
+          }
+        } else if (sDom === 'binary_sensor') {
+          if (/focus$/i.test(sid)) {
+            info.focusActive = sSt.state === 'on';
+            peopleSensorSet[sid] = true;
+          }
+        }
+      }
+    }
+
+    return info;
+  }
+
+  function buildPersonOrDeviceCardHtml(opts, focusId) {
+    var isHome = opts.state === 'home';
+    var isUnknown = !opts.state || opts.state === 'unknown';
+    var cardCls = 'person-card focusable' + (isHome ? ' is-home' : (!isUnknown ? ' is-away' : ''));
+    var statusLabel = formatPresenceState(opts.state);
+
+    // Avatar (photo or initial or device icon)
+    var avatarHtml = '';
+    if (opts.avatarUrl && isSafeUrl(opts.avatarUrl)) {
+      avatarHtml = '<img src="' + escapeHtml(opts.avatarUrl) + '" alt="" onerror="this.style.display=\'none\'">';
+    } else if (opts.isDeviceOnly) {
+      avatarHtml = '<i class="mdi mdi-cellphone"></i>';
+    } else {
+      avatarHtml = escapeHtml((opts.name || '?').charAt(0).toUpperCase());
+    }
+
+    var tel = opts.telemetry || {};
+    var subParts = [];
+    if (opts.isDeviceOnly) {
+      if (tel.modelLabel) { subParts.push(tel.modelLabel); }
+      if (opts.ownerName) { subParts.push('Linked to ' + opts.ownerName); }
+    } else {
+      if (tel.deviceName) { subParts.push(tel.deviceName); }
+      if (tel.modelLabel && (!tel.deviceName || tel.deviceName.toLowerCase().indexOf(tel.modelLabel.toLowerCase()) === -1)) {
+        subParts.push(tel.modelLabel);
+      }
+      if (subParts.length === 0) {
+        subParts.push(opts.linkedTrackers && opts.linkedTrackers.length > 0 ? 'Tracker offline or stale' : 'No device tracker linked');
+      }
+    }
+    var subLine = subParts.join(' \u00B7 ');
+
+    // Battery bar row
+    var batHtml = '';
+    if (tel.battery !== null && tel.battery !== undefined && !isNaN(tel.battery)) {
+      var batPct = Math.max(0, Math.min(100, Math.round(tel.battery)));
+      var batCls = batPct <= 20 ? ' low' : (batPct <= 45 ? ' mid' : '');
+      var batIcon = tel.isCharging ? 'mdi-battery-charging' : (batPct <= 20 ? 'mdi-battery-alert' : (batPct <= 50 ? 'mdi-battery-50' : 'mdi-battery'));
+      var batLbl = tel.isCharging ? 'Charging' : (tel.batteryState && tel.batteryState.toLowerCase() !== 'unknown' ? tel.batteryState : 'Battery');
+      batHtml =
+        '<div class="person-bat-row">' +
+          '<div class="person-bat-label' + batCls + '"><i class="mdi ' + batIcon + '"></i>' + escapeHtml(batLbl) + '</div>' +
+          '<div class="person-bat-track"><div class="person-bat-fill' + batCls + '" style="width:' + batPct + '%;"></div></div>' +
+          '<div class="person-bat-pct">' + batPct + '%</div>' +
+        '</div>';
+    }
+
+    // Telemetry boxes
+    var boxes = [];
+    var lat = opts.lat !== null && opts.lat !== undefined ? opts.lat : tel.lat;
+    var lon = opts.lon !== null && opts.lon !== undefined ? opts.lon : tel.lon;
+    var miles = calcDistanceFromHome(lat, lon);
+    var distLabel = formatDistanceLabel(miles, isHome);
+
+    if (tel.geocodedLocation) {
+      boxes.push({ full: true, icon: 'mdi-map-marker', k: 'Location', v: tel.geocodedLocation });
+      if (distLabel) {
+        boxes.push({ full: false, icon: 'mdi-home-map-marker', k: 'Distance', v: distLabel });
+      }
+    } else if (distLabel || !isUnknown) {
+      boxes.push({ full: false, icon: 'mdi-map-marker', k: 'Location', v: distLabel || statusLabel });
+    }
+
+    if (tel.connectionType || tel.ssid) {
+      var isWifi = (tel.connectionType && tel.connectionType.toLowerCase().indexOf('wi') !== -1) || !!tel.ssid;
+      var connVal = tel.connectionType || 'Wi-Fi';
+      if (tel.ssid) {
+        connVal = (tel.connectionType && tel.connectionType.toLowerCase().indexOf('wi') !== -1)
+          ? ('Wi-Fi \u00B7 ' + tel.ssid)
+          : tel.ssid;
+      }
+      boxes.push({ full: false, icon: isWifi ? 'mdi-wifi' : 'mdi-signal-cellular-3', k: 'Connection', v: connVal });
+    }
+
+    if (tel.focusActive || tel.activity) {
+      var actVal = tel.focusActive
+        ? (tel.focusName ? ('Focus: ' + tel.focusName) : 'Do Not Disturb')
+        : tel.activity;
+      boxes.push({ full: false, icon: tel.focusActive ? 'mdi-moon-waning-crescent' : 'mdi-walk', k: tel.focusActive ? 'Focus' : 'Activity', v: actVal });
+    } else if (tel.steps !== null && tel.steps !== undefined) {
+      boxes.push({ full: false, icon: 'mdi-shoe-print', k: 'Steps Today', v: tel.steps.toLocaleString ? tel.steps.toLocaleString() : ('' + tel.steps) });
+    }
+
+    var updTime = formatRelativeTime(opts.lastUpdated || tel.lastUpdated);
+    var gpsAcc = opts.gpsAccuracy !== null && opts.gpsAccuracy !== undefined ? opts.gpsAccuracy : tel.gpsAccuracy;
+    if (updTime || gpsAcc !== null) {
+      var updVal = updTime || 'Active';
+      if (gpsAcc !== null && gpsAcc !== undefined) { updVal += ' \u00B7 \u00B1' + gpsAcc + 'm'; }
+      boxes.push({ full: false, icon: 'mdi-clock-outline', k: 'Last Updated', v: updVal });
+    }
+
+    var statsHtml = '';
+    if (boxes.length > 0) {
+      statsHtml = '<div class="person-stats-grid">';
+      for (var bi = 0; bi < boxes.length; bi++) {
+        var bx = boxes[bi];
+        statsHtml +=
+          '<div class="person-stat-box' + (bx.full ? ' full' : '') + '">' +
+            '<div class="person-stat-k"><i class="mdi ' + bx.icon + '"></i>' + escapeHtml(bx.k) + '</div>' +
+            '<div class="person-stat-v">' + escapeHtml(bx.v) + '</div>' +
+          '</div>';
+      }
+      statsHtml += '</div>';
+    }
+
+    // Linked trackers footer (for person cards)
+    var footHtml = '';
+    if (opts.linkedTrackers && opts.linkedTrackers.length > 0) {
+      footHtml = '<div class="person-trackers-foot">';
+      for (var ti = 0; ti < opts.linkedTrackers.length; ti++) {
+        var tid = opts.linkedTrackers[ti];
+        var tst = client && client.states ? client.states[tid] : null;
+        var tHome = tst && tst.state === 'home';
+        var tName = tst ? getFriendlyName(tst) : tid.replace(/^device_tracker\./, '').replace(/_/g, ' ');
+        var tState = tst ? formatPresenceState(tst.state) : 'Offline';
+        footHtml +=
+          '<span class="person-tracker-chip' + (tHome ? ' is-home' : '') + '">' +
+            '<i class="mdi mdi-cellphone-wireless"></i>' +
+            escapeHtml(tName + ' \u00B7 ' + tState) +
+          '</span>';
+      }
+      footHtml += '</div>';
+    }
+
+    return (
+      '<div class="' + cardCls + '" data-focus-id="' + escapeHtml(focusId) + '">' +
+        '<div class="person-card-head">' +
+          '<div class="person-card-id">' +
+            '<div class="person-avatar-lg">' + avatarHtml + '</div>' +
+            '<div style="min-width:0;">' +
+              '<div class="person-card-name">' + escapeHtml(opts.name) + '</div>' +
+              '<div class="person-card-device-sub">' + escapeHtml(subLine) + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="person-status-pill">' + escapeHtml(statusLabel) + '</div>' +
+        '</div>' +
+        batHtml +
+        statsHtml +
+        footHtml +
+      '</div>'
+    );
+  }
+
+  function buildPersonCardHtml(personSt, idx) {
+    var attrs = personSt.attributes || {};
+    var name = getFriendlyName(personSt);
+    var pic = attrs.entity_picture;
+    var avatarUrl = '';
+    if (pic && typeof pic === 'string') {
+      avatarUrl = (pic.indexOf('http://') === 0 || pic.indexOf('https://') === 0) ? pic : (pic.indexOf('/') === 0 ? (client.haUrl + pic) : '');
+    }
+    var trackers = (attrs.device_trackers && attrs.device_trackers.length) ? attrs.device_trackers : [];
+    var primaryTracker = attrs.source || '';
+    if (!primaryTracker || !client.states[primaryTracker]) {
+      for (var t = 0; t < trackers.length; t++) {
+        if (client.states[trackers[t]] && client.states[trackers[t]].state !== 'unavailable') {
+          primaryTracker = trackers[t];
+          break;
+        }
+      }
+    }
+    var tel = primaryTracker ? getTrackerDeviceTelemetry(primaryTracker) : {};
+    return buildPersonOrDeviceCardHtml({
+      name: name,
+      state: personSt.state,
+      avatarUrl: avatarUrl,
+      isDeviceOnly: false,
+      telemetry: tel,
+      lat: typeof attrs.latitude === 'number' ? attrs.latitude : tel.lat,
+      lon: typeof attrs.longitude === 'number' ? attrs.longitude : tel.lon,
+      gpsAccuracy: typeof attrs.gps_accuracy === 'number' ? Math.round(attrs.gps_accuracy) : tel.gpsAccuracy,
+      lastUpdated: tel.lastUpdated || personSt.last_updated || personSt.last_changed,
+      linkedTrackers: trackers
+    }, 'ppl-' + idx);
+  }
+
+  function buildTrackerCardHtml(trackerSt, ownerMap, idx) {
+    var tel = getTrackerDeviceTelemetry(trackerSt.entity_id);
+    return buildPersonOrDeviceCardHtml({
+      name: tel.deviceName || getFriendlyName(trackerSt),
+      state: trackerSt.state,
+      avatarUrl: '',
+      isDeviceOnly: true,
+      ownerName: ownerMap[trackerSt.entity_id] || '',
+      telemetry: tel,
+      lat: tel.lat,
+      lon: tel.lon,
+      gpsAccuracy: tel.gpsAccuracy,
+      lastUpdated: tel.lastUpdated || trackerSt.last_updated || trackerSt.last_changed,
+      linkedTrackers: []
+    }, 'pdev-' + idx);
+  }
+
+  function renderPeopleTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
+    peopleSensorSet = {};
+    var people = getPersonEntities();
+    var trackers = getTrackedDeviceEntities();
+
+    var homePeople = [];
+    var awayPeople = [];
+    var primaryUsedTrackers = {};
+    var ownerByTracker = {};
+    for (var i = 0; i < people.length; i++) {
+      var pr = people[i];
+      var pName = getFriendlyName(pr);
+      var pa = pr.attributes || {};
+      if (pr.state === 'home') { homePeople.push(pr); }
+      else { awayPeople.push(pr); }
+      if (pa.source) {
+        primaryUsedTrackers[pa.source] = true;
+        ownerByTracker[pa.source] = pName;
+      }
+      if (pa.device_trackers && pa.device_trackers.length) {
+        for (var t = 0; t < pa.device_trackers.length; t++) {
+          if (!ownerByTracker[pa.device_trackers[t]]) {
+            ownerByTracker[pa.device_trackers[t]] = pName;
+          }
+        }
+      }
+    }
+
+    var otherTrackers = [];
+    for (var ti = 0; ti < trackers.length; ti++) {
+      if (!primaryUsedTrackers[trackers[ti].entity_id]) {
+        otherTrackers.push(trackers[ti]);
+      }
+    }
+
+    if (selectedPeopleFilter === null) {
+      selectedPeopleFilter = '__all__';
+    }
+
+    titleEl.textContent = 'People & Devices';
+    var subBits = [];
+    if (people.length > 0) {
+      subBits.push(homePeople.length + ' of ' + people.length + ' resident' + (people.length === 1 ? '' : 's') + ' home');
+    }
+    if (trackers.length > 0) {
+      subBits.push(trackers.length + ' tracked device' + (trackers.length === 1 ? '' : 's'));
+    }
+    subEl.textContent = subBits.length > 0 ? subBits.join(' \u00B7 ') : 'Presence & mobile device telemetry';
+
+    filterEl.innerHTML =
+      '<button class="filter-pill focusable' + (selectedPeopleFilter === '__all__' ? ' active' : '') + '" data-focus-id="pfilter-0" data-filter="__all__">All (' + (people.length + otherTrackers.length) + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedPeopleFilter === '__home__' ? ' active' : '') + '" data-focus-id="pfilter-1" data-filter="__home__">Home (' + homePeople.length + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedPeopleFilter === '__away__' ? ' active' : '') + '" data-focus-id="pfilter-2" data-filter="__away__">Away (' + awayPeople.length + ')</button>' +
+      '<button class="filter-pill focusable' + (selectedPeopleFilter === '__devices__' ? ' active' : '') + '" data-focus-id="pfilter-3" data-filter="__devices__">Devices (' + trackers.length + ')</button>';
+    filterEl.className = 'filter-bar';
+
+    var pPills = filterEl.querySelectorAll('.filter-pill');
+    for (var pp = 0; pp < pPills.length; pp++) {
+      pPills[pp].onclick = function () {
+        selectedPeopleFilter = this.getAttribute('data-filter');
+        renderCurrentTab(true);
+      };
+    }
+
+    var html = '';
+    if (selectedPeopleFilter === '__all__') {
+      if (people.length > 0) {
+        html += '<div class="home-section-head"><div class="home-section-title">Residents (' + people.length + ')</div></div>';
+        html += '<div class="people-grid">';
+        for (var a = 0; a < people.length; a++) {
+          html += buildPersonCardHtml(people[a], a);
+        }
+        html += '</div>';
+      }
+      if (otherTrackers.length > 0) {
+        html += '<div class="home-section-head"><div class="home-section-title">Tracked Devices (' + otherTrackers.length + ')</div></div>';
+        html += '<div class="people-grid">';
+        for (var o = 0; o < otherTrackers.length; o++) {
+          html += buildTrackerCardHtml(otherTrackers[o], ownerByTracker, o);
+        }
+        html += '</div>';
+      }
+    } else if (selectedPeopleFilter === '__home__') {
+      if (homePeople.length > 0) {
+        html += '<div class="home-section-head"><div class="home-section-title">Currently Home (' + homePeople.length + ')</div></div>';
+        html += '<div class="people-grid">';
+        for (var h = 0; h < homePeople.length; h++) {
+          html += buildPersonCardHtml(homePeople[h], h);
+        }
+        html += '</div>';
+      } else {
+        html = '<div class="empty-state"><div class="empty-state-title">No residents currently home</div><div class="empty-state-desc">Switch to All or Devices above to view away residents and tracked phones.</div></div>';
+      }
+    } else if (selectedPeopleFilter === '__away__') {
+      if (awayPeople.length > 0) {
+        html += '<div class="home-section-head"><div class="home-section-title">Away / Other (' + awayPeople.length + ')</div></div>';
+        html += '<div class="people-grid">';
+        for (var aw = 0; aw < awayPeople.length; aw++) {
+          html += buildPersonCardHtml(awayPeople[aw], aw);
+        }
+        html += '</div>';
+      } else {
+        html = '<div class="empty-state"><div class="empty-state-title">Everyone is home</div><div class="empty-state-desc">All configured residents are currently marked as Home.</div></div>';
+      }
+    } else if (selectedPeopleFilter === '__devices__') {
+      if (trackers.length > 0) {
+        html += '<div class="home-section-head"><div class="home-section-title">All Tracked Devices (' + trackers.length + ')</div></div>';
+        html += '<div class="people-grid">';
+        for (var d = 0; d < trackers.length; d++) {
+          html += buildTrackerCardHtml(trackers[d], ownerByTracker, d);
+        }
+        html += '</div>';
+      } else {
+        html = '<div class="empty-state"><div class="empty-state-title">No tracked devices found</div><div class="empty-state-desc">Install the Home Assistant Companion app on your phone to see battery, location, and network telemetry here.</div></div>';
+      }
+    }
+
+    bodyEl.innerHTML = html || '<div class="empty-state"><div class="empty-state-title">No people or tracked devices</div><div class="empty-state-desc">Configure People or the Home Assistant Companion App to see presence cards here.</div></div>';
+  }
+
   /* ==================== ROUTINES (SCENES & SCRIPTS) ==================== */
   function renderRoutinesTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
     var allRoutines = getRoutineEntities();
@@ -6089,10 +6652,6 @@
     var modal = document.getElementById('detail-modal');
     modal.className = 'modal-backdrop hidden';
     TVNav.setScope(document);
-    if (prevType === 'people') {
-      if (!TVNav.focusById('cockpit-people')) { TVNav.ensureFocus(); }
-      return;
-    }
     var prefix = activeTab === 'home' ? 'home' : (activeTab === 'rooms' ? 'room' : (prevType === 'fan' ? 'fan' : 'light'));
     if (prevId) {
       if (!TVNav.focusById(prefix + '-adj-' + prevId)) { TVNav.ensureFocus(); }
@@ -6100,73 +6659,9 @@
   }
 
   function renderDetailModal() {
-    if (!activeModalEntityId || !client) { return; }
+    if (!activeModalEntityId || !client || !client.states[activeModalEntityId]) { return; }
     var prevFocusId = TVNav.getCurrentFocusId();
     var body = document.getElementById('modal-body');
-
-    if (activeModalType === 'people') {
-      var people = [];
-      var homeCnt = 0;
-      for (var pid in client.states) {
-        if (!client.states.hasOwnProperty(pid) || getDomain(pid) !== 'person') { continue; }
-        var pst = client.states[pid];
-        if (!pst || pst.state === 'unavailable') { continue; }
-        people.push(pst);
-        if (pst.state === 'home') { homeCnt++; }
-      }
-      people.sort(function (a, b) {
-        var ah = a.state === 'home' ? 0 : 1;
-        var bh = b.state === 'home' ? 0 : 1;
-        if (ah !== bh) { return ah - bh; }
-        var an = getFriendlyName(a).toLowerCase();
-        var bn = getFriendlyName(b).toLowerCase();
-        return an < bn ? -1 : (an > bn ? 1 : 0);
-      });
-
-      document.getElementById('modal-title').textContent = 'Who\u2019s Home';
-      document.getElementById('modal-subtitle').textContent = homeCnt + ' of ' + people.length + ' resident' + (people.length === 1 ? '' : 's') + ' currently home';
-
-      var pHtml = '<div class="people-modal-list">';
-      for (var pi = 0; pi < people.length; pi++) {
-        var pr = people[pi];
-        var pName = getFriendlyName(pr);
-        var isHome = pr.state === 'home';
-        var pStateLbl = isHome ? 'Home' : (pr.state === 'not_home' ? 'Away' : (pr.state === 'unknown' ? 'Unknown' : pr.state));
-        var pAttrs = pr.attributes || {};
-        var pPic = pAttrs.entity_picture;
-        var avatarHtml = escapeHtml(pName.charAt(0).toUpperCase());
-        if (pPic && typeof pPic === 'string') {
-          var pUrl = (pPic.indexOf('http://') === 0 || pPic.indexOf('https://') === 0) ? pPic : (pPic.indexOf('/') === 0 ? (client.haUrl + pPic) : '');
-          if (isSafeUrl(pUrl)) {
-            avatarHtml = '<img src="' + escapeHtml(pUrl) + '" alt="" onerror="this.style.display=\'none\'">';
-          }
-        }
-        var pMeta = '';
-        if (pr.last_changed) {
-          var diffMin = Math.max(0, Math.round((new Date().getTime() - new Date(pr.last_changed).getTime()) / 60000));
-          if (!isNaN(diffMin)) {
-            pMeta = diffMin < 2 ? 'Just now' : (diffMin < 60 ? (diffMin + 'm ago') : (Math.floor(diffMin / 60) + 'h ' + (diffMin % 60) + 'm ago'));
-          }
-        }
-        pHtml +=
-          '<div class="people-modal-row' + (isHome ? ' is-home' : '') + '">' +
-            '<div class="people-modal-left">' +
-              '<div class="people-avatar">' + avatarHtml + '</div>' +
-              '<div>' +
-                '<div class="people-name">' + escapeHtml(pName) + '</div>' +
-                (pMeta ? '<div class="people-meta">' + escapeHtml(pStateLbl + ' \u00B7 ' + pMeta) + '</div>' : '') +
-              '</div>' +
-            '</div>' +
-            '<div class="people-badge">' + escapeHtml(pStateLbl) + '</div>' +
-          '</div>';
-      }
-      pHtml += '</div>';
-      body.innerHTML = people.length > 0 ? pHtml : '<div style="color:#94a3b8;font-size:18px;padding:12px 0;">No person entities configured in Home Assistant.</div>';
-      if (prevFocusId) { TVNav.focusById(prevFocusId); }
-      return;
-    }
-
-    if (!client.states[activeModalEntityId]) { return; }
     var st = client.states[activeModalEntityId];
     var attrs = st.attributes || {};
     var isOn = st.state === 'on';
