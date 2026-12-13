@@ -2129,6 +2129,133 @@
     );
   }
 
+  function buildNetGridGaugeCardHtml(eSnap) {
+    var hasDay = eSnap.gridInKwh !== null || eSnap.gridOutKwh !== null;
+    var imp = hasDay ? (eSnap.gridInKwh || 0) : (eSnap.gridKw !== null && eSnap.gridKw > 0 ? eSnap.gridKw : 0);
+    var exp = hasDay ? (eSnap.gridOutKwh || 0) : (eSnap.gridKw !== null && eSnap.gridKw < 0 ? -eSnap.gridKw : 0);
+    var unit = hasDay ? 'kWh' : 'kW';
+    var titleTxt = hasDay ? 'Net Grid (Today)' : 'Net Grid (Live)';
+
+    // Positive = net exported (right, green); Negative = net imported (left, coral/blue)
+    var net = exp - imp;
+    var ratio = 0;
+    if (hasDay) {
+      var tot = exp + imp;
+      if (tot > 0.05) { ratio = net / tot; }
+    } else if (eSnap.gridKw !== null) {
+      var scale = Math.max(5, Math.abs(eSnap.gridKw));
+      ratio = (-eSnap.gridKw) / scale;
+    }
+    if (ratio < -0.96) { ratio = -0.96; }
+    if (ratio > 0.96) { ratio = 0.96; }
+
+    var isExp = net > 0.05;
+    var isImp = net < -0.05;
+    var badgeTxt = isExp ? 'Net Exported' : (isImp ? 'Net Imported' : 'Balanced');
+    var badgeCls = isExp ? '' : (isImp ? ' high' : ' warn');
+    var activeColor = isExp ? '#22c55e' : (isImp ? '#fb7185' : '#38bdf8');
+    var netCls = isExp ? ' is-export' : (isImp ? ' is-import' : '');
+    var netAbs = Math.abs(net);
+    var netStr = (isExp ? '+' : (isImp ? '-' : '')) + (netAbs >= 10 ? netAbs.toFixed(1) : netAbs.toFixed(1)) + ' ' + unit;
+    var splitStr = '\u2191 ' + exp.toFixed(1) + ' \u00B7 \u2193 ' + imp.toFixed(1) + ' ' + unit;
+
+    // Semi-circular analog dial SVG (pure ES5 math, zero CSS transform-origin quirks on webOS 3.5)
+    var cx = 120;
+    var cy = 96;
+    var r = 70;
+    var rad = (1 - ratio) * (Math.PI / 2); // -1 -> PI (left), 0 -> PI/2 (top), +1 -> 0 (right)
+
+    function pt(radius, angleRad) {
+      return {
+        x: cx + Math.cos(angleRad) * radius,
+        y: cy - Math.sin(angleRad) * radius
+      };
+    }
+
+    var pLeft = pt(r, Math.PI);
+    var pTop = pt(r, Math.PI / 2);
+    var pRight = pt(r, 0);
+    var pCur = pt(r, rad);
+
+    // Active sweep arc from 12 o'clock (pTop) to current angle (pCur)
+    var activeArc = '';
+    if (Math.abs(ratio) > 0.02) {
+      var sweepFlag = ratio > 0 ? 1 : 0; // clockwise for right (export), counter-clockwise for left (import)
+      activeArc = '<path d="M ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) +
+        ' A ' + r + ' ' + r + ' 0 0 ' + sweepFlag + ' ' + pCur.x.toFixed(1) + ' ' + pCur.y.toFixed(1) +
+        '" fill="none" stroke="' + activeColor + '" stroke-width="11" stroke-linecap="round"/>';
+    }
+
+    // Precision tick marks every 15 degrees
+    var ticksHtml = '';
+    for (var deg = 0; deg <= 180; deg += 15) {
+      var aRad = (deg * Math.PI) / 180;
+      var isMajor = (deg % 45 === 0);
+      var isCenter = (deg === 90);
+      var rIn = isCenter ? (r - 16) : (isMajor ? (r - 14) : (r - 11));
+      var rOut = r - 7;
+      var t1 = pt(rIn, aRad);
+      var t2 = pt(rOut, aRad);
+      var tCol = isCenter ? '#ffffff' : (isMajor ? 'rgba(226,232,240,0.68)' : 'rgba(148,163,184,0.34)');
+      var tW = isCenter ? '2.4' : (isMajor ? '1.8' : '1.1');
+      ticksHtml += '<line x1="' + t1.x.toFixed(1) + '" y1="' + t1.y.toFixed(1) + '" x2="' + t2.x.toFixed(1) + '" y2="' + t2.y.toFixed(1) + '" stroke="' + tCol + '" stroke-width="' + tW + '" stroke-linecap="round"/>';
+    }
+
+    // Tapered analog needle polygon (tip + two base shoulders + short counter-tail)
+    var tip = pt(r - 7, rad);
+    var tail = pt(12, rad + Math.PI);
+    var sideL = pt(4.2, rad + (Math.PI / 2));
+    var sideR = pt(4.2, rad - (Math.PI / 2));
+    var needlePts =
+      tip.x.toFixed(1) + ',' + tip.y.toFixed(1) + ' ' +
+      sideL.x.toFixed(1) + ',' + sideL.y.toFixed(1) + ' ' +
+      tail.x.toFixed(1) + ',' + tail.y.toFixed(1) + ' ' +
+      sideR.x.toFixed(1) + ',' + sideR.y.toFixed(1);
+
+    var svgHtml =
+      '<svg viewBox="0 0 240 116" width="100%" height="110">' +
+        '<defs>' +
+          '<linearGradient id="ngImpGrad" x1="0" y1="1" x2="1" y2="0">' +
+            '<stop offset="0%" stop-color="#f43f5e"/>' +
+            '<stop offset="100%" stop-color="#38bdf8"/>' +
+          '</linearGradient>' +
+          '<linearGradient id="ngExpGrad" x1="0" y1="0" x2="1" y2="1">' +
+            '<stop offset="0%" stop-color="#2dd4bf"/>' +
+            '<stop offset="100%" stop-color="#22c55e"/>' +
+          '</linearGradient>' +
+        '</defs>' +
+        // Soft full backdrop track
+        '<path d="M ' + pLeft.x.toFixed(1) + ' ' + pLeft.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pRight.x.toFixed(1) + ' ' + pRight.y.toFixed(1) + '" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="11" stroke-linecap="round"/>' +
+        // Left half (Import zone) & Right half (Export zone) tinted scales
+        '<path d="M ' + pLeft.x.toFixed(1) + ' ' + pLeft.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) + '" fill="none" stroke="url(#ngImpGrad)" stroke-width="11" stroke-linecap="round" opacity="0.34"/>' +
+        '<path d="M ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pRight.x.toFixed(1) + ' ' + pRight.y.toFixed(1) + '" fill="none" stroke="url(#ngExpGrad)" stroke-width="11" stroke-linecap="round" opacity="0.34"/>' +
+        activeArc +
+        ticksHtml +
+        // Scale labels
+        '<text x="30" y="112" text-anchor="middle" fill="#fda4af" font-size="10.5" font-weight="700" letter-spacing="0.6">IMPORT</text>' +
+        '<text x="120" y="16" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="700">0</text>' +
+        '<text x="210" y="112" text-anchor="middle" fill="#86efac" font-size="10.5" font-weight="700" letter-spacing="0.6">EXPORT</text>' +
+        // Analog needle + center hub
+        '<polygon points="' + needlePts + '" fill="#ffffff"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="8.5" fill="#0f172a" stroke="' + activeColor + '" stroke-width="3"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="3.2" fill="#ffffff"/>' +
+      '</svg>';
+
+    return (
+      '<div class="cockpit-kpi-card is-gauge focusable" data-focus-id="ckpi-grid" data-jump="energy">' +
+        '<div class="ckpi-gauge-head">' +
+          '<div class="cockpit-kpi-label">' + escapeHtml(titleTxt) + '</div>' +
+          '<div class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</div>' +
+        '</div>' +
+        '<div class="ckpi-gauge-wrap">' + svgHtml + '</div>' +
+        '<div class="ckpi-gauge-foot">' +
+          '<div class="ckpi-gauge-net' + netCls + '">' + escapeHtml(netStr) + '</div>' +
+          '<div class="ckpi-gauge-split">' + escapeHtml(splitStr) + '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
   function buildVerticalPowerBarsHtml(snap) {
     var solar = snap.solarKw !== null ? snap.solarKw : 0;
     var grid = snap.gridKw !== null ? snap.gridKw : 0;   // + importing, - exporting
@@ -2625,7 +2752,10 @@
           '<div class="cockpit-spark-wrap">' + buildSparklineSvg(solarVals, '#a3e635', 'spSolar', true) + '</div>' +
         '</div>' +
 
-        // KPI 3: Home Battery (24h)
+        // KPI 3: Net Grid Analog Gauge (only when grid data exists)
+        ((eSnap.gridInKwh !== null || eSnap.gridOutKwh !== null || eSnap.gridKw !== null) ? buildNetGridGaugeCardHtml(eSnap) : '') +
+
+        // KPI 4: Home Battery (24h)
         '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-bat" data-jump="energy">' +
           '<div>' +
             '<div class="cockpit-kpi-label">Home Battery (24h)</div>' +
