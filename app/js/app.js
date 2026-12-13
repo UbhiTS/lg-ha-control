@@ -2542,11 +2542,16 @@
     return (
       '<div class="cockpit-col-weather focusable" data-focus-id="home-cockpit-weather" data-jump="' + (w ? 'weather' : 'thermostats') + '">' +
         '<div class="cw-top">' +
-          '<div class="cw-big-icon">' + buildWeatherIconSvg(cond, 92) + '</div>' +
+          '<div class="cw-big-icon">' + buildWeatherIconSvg(cond, 78) + '</div>' +
           '<div class="cw-top-right">' +
-            '<div class="cw-meta-row"><span class="cw-temp-big"><i class="mdi mdi-thermometer"></i>' + escapeHtml(curStr) + '</span><span class="cw-cond-lbl">' + escapeHtml(condLbl) + '</span></div>' +
-            '<div id="cw-clock" class="cw-clock">' + escapeHtml(timeStr) + '</div>' +
-            '<div class="cw-date"><i class="mdi mdi-calendar-blank"></i>' + escapeHtml(fullDateStr) + '</div>' +
+            '<div class="cw-hero-row">' +
+              '<span class="cw-temp-big">' + escapeHtml(curStr) + '</span>' +
+              '<span id="cw-clock" class="cw-clock">' + escapeHtml(timeStr) + '</span>' +
+            '</div>' +
+            '<div class="cw-sub-row">' +
+              '<span class="cw-cond-lbl">' + escapeHtml(condLbl) + '</span>' +
+              '<span class="cw-date"><i class="mdi mdi-calendar-blank"></i>' + escapeHtml(fullDateStr) + '</span>' +
+            '</div>' +
           '</div>' +
         '</div>' +
         detailsHtml +

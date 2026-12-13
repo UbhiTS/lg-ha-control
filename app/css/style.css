@@ -5085,15 +5085,15 @@ button, input {
 }
 
 .cw-big-icon {
-  width: 102px;
-  height: 102px;
+  width: 82px;
+  height: 82px;
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: center;
   align-items: center;
   -webkit-justify-content: center;
   justify-content: center;
-  margin-right: 12px;
+  margin-right: 16px;
   -webkit-flex-shrink: 0;
   flex-shrink: 0;
 }
@@ -5101,54 +5101,56 @@ button, input {
 .cw-top-right {
   -webkit-flex: 1;
   flex: 1;
-  text-align: right;
+  min-width: 0;
 }
 
-.cw-meta-row {
+.cw-hero-row {
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: baseline;
   align-items: baseline;
   -webkit-justify-content: space-between;
   justify-content: space-between;
-  margin-bottom: 4px;
 }
 
 .cw-temp-big {
-  font-size: 36px;
+  font-size: 42px;
   font-weight: 700;
   color: #ffffff;
-  line-height: 1;
-  display: -webkit-inline-flex;
-  display: inline-flex;
-  -webkit-align-items: center;
-  align-items: center;
-}
-
-.cw-temp-big .mdi {
-  font-size: 26px;
-  color: #38bdf8;
-  margin-right: 2px;
-}
-
-.cw-cond-lbl {
-  font-size: 20px;
-  font-weight: 600;
-  color: #bae6fd;
+  line-height: 1.05;
+  white-space: nowrap;
 }
 
 .cw-clock {
-  font-size: 46px;
+  font-size: 40px;
   font-weight: 300;
-  color: #e2e8f0;
-  line-height: 1.06;
-  letter-spacing: 1px;
+  color: #f8fafc;
+  line-height: 1.05;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+
+.cw-sub-row {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.cw-cond-lbl {
+  font-size: 18px;
+  font-weight: 600;
+  color: #bae6fd;
+  white-space: nowrap;
 }
 
 .cw-date {
-  font-size: 16px;
+  font-size: 15px;
   color: #cbd5e1;
-  margin-top: 4px;
+  white-space: nowrap;
 }
 
 .cw-date .mdi {
