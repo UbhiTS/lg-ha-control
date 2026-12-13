@@ -3767,12 +3767,12 @@
       : ('<circle cx="' + (nowH >= setH ? (x1 - 10) : (x0 + 10)) + '" cy="' + (horizonY + 8) + '" r="6" fill="#7dd3fc" opacity="0.85"/>');
 
     return (
-      '<div class="weather-sun-card">' +
-        '<div class="weather-atmo-head" style="margin-bottom:6px;">' +
-          '<div class="weather-metric-label" style="margin-bottom:0;"><i class="mdi mdi-weather-sunset"></i>Sun Path</div>' +
-          '<span style="font-size:13px;font-weight:600;color:#fde68a;">' + escapeHtml(statusStr) + '</span>' +
+      '<div class="weather-sun-top-card">' +
+        '<div class="wsun-top-head">' +
+          '<div class="wsun-top-kicker"><i class="mdi mdi-weather-sunset"></i>Sun Path</div>' +
+          '<div class="wsun-status-pill">' + escapeHtml(statusStr) + '</div>' +
         '</div>' +
-        '<svg viewBox="0 0 400 74" width="100%" height="70">' +
+        '<svg viewBox="0 0 400 74" width="100%" height="84">' +
           '<defs>' +
             '<linearGradient id="sunArcGrad" x1="0" y1="0" x2="1" y2="0">' +
               '<stop offset="0%" stop-color="#fb923c"/>' +
@@ -3791,6 +3791,106 @@
           '<span>Sunrise <strong>' + escapeHtml(attrs.next_rising ? formatShortTime(attrs.next_rising) : '--') + '</strong></span>' +
           '<span>Solar Noon <strong>' + escapeHtml(attrs.next_noon ? formatShortTime(attrs.next_noon) : '--') + '</strong></span>' +
           '<span>Sunset <strong>' + escapeHtml(attrs.next_setting ? formatShortTime(attrs.next_setting) : '--') + '</strong></span>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildMoonPhaseCardHtml(now) {
+    // Pure ES5 synodic lunar cycle calculation (J2000 reference New Moon: 2000-01-06 18:14 UTC)
+    var SYNODIC = 29.53058867;
+    var REF_NEW_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
+    var diffDays = (now.getTime() - REF_NEW_MS) / 86400000;
+    var age = ((diffDays % SYNODIC) + SYNODIC) % SYNODIC;
+    var frac = age / SYNODIC; // 0 = New Moon, 0.25 = First Quarter, 0.5 = Full Moon, 0.75 = Last Quarter
+    var illum = Math.round(((1 - Math.cos(2 * Math.PI * frac)) / 2) * 100);
+
+    var phaseName = 'New Moon';
+    if (frac < 0.03 || frac >= 0.97) { phaseName = 'New Moon'; }
+    else if (frac < 0.22) { phaseName = 'Waxing Crescent'; }
+    else if (frac < 0.28) { phaseName = 'First Quarter'; }
+    else if (frac < 0.47) { phaseName = 'Waxing Gibbous'; }
+    else if (frac < 0.53) { phaseName = 'Full Moon'; }
+    else if (frac < 0.72) { phaseName = 'Waning Gibbous'; }
+    else if (frac < 0.78) { phaseName = 'Last Quarter'; }
+    else { phaseName = 'Waning Crescent'; }
+
+    // If Home Assistant has a moon sensor, prefer its friendly phase name
+    if (client && client.states && client.states['sensor.moon_phase']) {
+      var mSt = client.states['sensor.moon_phase'].state;
+      if (mSt && mSt !== 'unknown' && mSt !== 'unavailable') {
+        phaseName = mSt.replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+      }
+    }
+
+    var daysToFull = ((0.5 - frac + 1) % 1) * SYNODIC;
+    if (frac >= 0.48 && frac <= 0.52) { daysToFull = 0; }
+    var daysToNew = ((1 - frac) % 1) * SYNODIC;
+    if (frac <= 0.02 || frac >= 0.98) { daysToNew = 0; }
+
+    var fullDate = new Date(now.getTime() + daysToFull * 86400000);
+    var newDate = new Date(now.getTime() + daysToNew * 86400000);
+    var shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var fullDateStr = dayNames[fullDate.getDay()] + ', ' + shortMonths[fullDate.getMonth()] + ' ' + fullDate.getDate();
+    var newDateStr = shortMonths[newDate.getMonth()] + ' ' + newDate.getDate();
+    var fullDaysRound = Math.round(daysToFull);
+    var fullCountdown = fullDaysRound === 0 ? 'Tonight!' : (fullDaysRound === 1 ? 'Tomorrow' : ('in ' + fullDaysRound + ' days'));
+
+    // Render exact illuminated lunar disc SVG
+    var cx = 34;
+    var cy = 34;
+    var r = 24;
+    var litHtml = '';
+    if (illum >= 98) {
+      litHtml = '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="url(#moonLitGrad)"/>';
+    } else if (illum > 2) {
+      var rx = Math.max(0.5, Math.abs(Math.cos(2 * Math.PI * frac)) * r);
+      var isWaxing = frac < 0.5;
+      var outerSweep = isWaxing ? 1 : 0;
+      var innerSweep = isWaxing ? (frac < 0.25 ? 0 : 1) : (frac < 0.75 ? 0 : 1);
+      var topY = cy - r;
+      var botY = cy + r;
+      var dPath = 'M ' + cx + ' ' + topY +
+        ' A ' + r + ' ' + r + ' 0 0 ' + outerSweep + ' ' + cx + ' ' + botY +
+        ' A ' + rx.toFixed(1) + ' ' + r + ' 0 0 ' + innerSweep + ' ' + cx + ' ' + topY + ' Z';
+      litHtml = '<path d="' + dPath + '" fill="url(#moonLitGrad)"/>';
+    }
+
+    var moonSvg =
+      '<svg viewBox="0 0 68 68" width="66" height="66">' +
+        '<defs>' +
+          '<radialGradient id="moonLitGrad" cx="42%" cy="38%" r="65%">' +
+            '<stop offset="0%" stop-color="#fef9c3"/>' +
+            '<stop offset="65%" stop-color="#e2e8f0"/>' +
+            '<stop offset="100%" stop-color="#cbd5e1"/>' +
+          '</radialGradient>' +
+        '</defs>' +
+        '<circle cx="10" cy="14" r="1.1" fill="#bae6fd" opacity="0.65"/>' +
+        '<circle cx="58" cy="12" r="1.3" fill="#fef08a" opacity="0.7"/>' +
+        '<circle cx="60" cy="54" r="1" fill="#bae6fd" opacity="0.5"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="' + (r + 5) + '" fill="rgba(254,240,138,0.08)"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="#0f172a" stroke="rgba(148,163,184,0.34)" stroke-width="1.5"/>' +
+        litHtml +
+        '<circle cx="27" cy="27" r="3.5" fill="rgba(15,23,42,0.12)"/>' +
+        '<circle cx="40" cy="39" r="4.5" fill="rgba(15,23,42,0.10)"/>' +
+        '<circle cx="38" cy="24" r="2.3" fill="rgba(15,23,42,0.12)"/>' +
+      '</svg>';
+
+    return (
+      '<div class="weather-moon-card">' +
+        '<div class="wmoon-left">' +
+          '<div class="wmoon-svg">' + moonSvg + '</div>' +
+          '<div>' +
+            '<div class="weather-metric-label" style="margin-bottom:2px;"><i class="mdi mdi-moon-waning-crescent" style="color:#fef08a;"></i>Moon Phase</div>' +
+            '<div class="wmoon-phase">' + escapeHtml(phaseName) + '</div>' +
+            '<div class="wmoon-sub">' + illum + '% illuminated \u00B7 Day ' + Math.max(1, Math.round(age)) + ' of 29</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="wmoon-right">' +
+          '<div class="wmoon-full-pill"><i class="mdi mdi-moon-full"></i>Full Moon \u00B7 ' + escapeHtml(fullCountdown) + '</div>' +
+          '<div class="wmoon-next-meta">Next Full: <strong>' + escapeHtml(fullDateStr) + '</strong></div>' +
+          '<div class="wmoon-next-meta">New Moon: <strong>' + escapeHtml(newDateStr) + '</strong></div>' +
         '</div>' +
       '</div>'
     );
@@ -3929,48 +4029,8 @@
       indoorChipHtml = '<div class="weather-indoor-chip"><i class="mdi mdi-home-thermometer"></i>Inside ' + indoorAvg + tempUnit + escapeHtml(deltaStr) + '</div>';
     }
 
-    // Tomorrow Spotlight Card
-    var tomorrowHtml = '';
     var dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     var shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    if (daily.length > 1) {
-      var tm = daily[1];
-      var tmDt = new Date(tm.datetime);
-      var tmDateStr = !isNaN(tmDt.getTime()) ? (dayNames[tmDt.getDay()] + ', ' + shortMonths[tmDt.getMonth()] + ' ' + tmDt.getDate()) : 'Tomorrow';
-      var tmCond = (tm.condition || 'partlycloudy').toLowerCase();
-      if (tmCond === 'clear-night') { tmCond = 'sunny'; }
-      var tmRain = tm.precipitation_probability !== undefined ? Math.round(tm.precipitation_probability) : 0;
-      var tmCloud = tm.cloud_coverage !== undefined ? Math.round(tm.cloud_coverage) : null;
-      var tmSunPct = tmCloud !== null ? Math.max(0, 100 - tmCloud) : null;
-      var tmWind = tm.wind_speed !== undefined ? (Math.round(tm.wind_speed) + ' ' + windUnit + formatCompassBearing(tm.wind_bearing)) : '--';
-      var tmUv = tm.uv_index !== undefined ? ('UV ' + (Math.round(tm.uv_index * 10) / 10)) : (tm.humidity !== undefined ? (Math.round(tm.humidity) + '% Humidity') : '--');
-      tomorrowHtml =
-        '<div class="weather-tomorrow-card">' +
-          '<div class="wtom-head">' +
-            '<div class="wtom-kicker">Tomorrow \u00B7 ' + escapeHtml(tmDateStr) + '</div>' +
-            '<div class="wtom-cond-pill">' + escapeHtml(formatWeatherCondLabel(tmCond)) + '</div>' +
-          '</div>' +
-          '<div class="wtom-mid">' +
-            '<div class="wtom-svg">' + buildWeatherIconSvg(tmCond, 50) + '</div>' +
-            '<div>' +
-              '<div class="wtom-temps">' + (tm.temperature !== undefined ? Math.round(tm.temperature) + '\u00B0' : '--') + '<span>/ ' + (tm.templow !== undefined ? Math.round(tm.templow) + '\u00B0' : '--') + '</span></div>' +
-              '<div class="wtom-sub">' + escapeHtml(tmRain >= 30 ? ('Rain likely (' + tmRain + '%)') : (tmSunPct !== null ? (tmSunPct + '% sunny \u00B7 ' + tmRain + '% rain chance') : (tmRain + '% rain chance'))) + '</div>' +
-            '</div>' +
-          '</div>' +
-          '<div class="wtom-pills">' +
-            '<div class="wtom-stat is-rain"><i class="mdi mdi-water-percent"></i>' + tmRain + '% Rain' + (tm.precipitation && tm.precipitation > 0 ? (' (' + tm.precipitation + ' ' + precipUnit + ')') : '') + '</div>' +
-            '<div class="wtom-stat is-sun"><i class="mdi mdi-white-balance-sunny"></i>' + (tmSunPct !== null ? (tmSunPct + '% Sunny') : escapeHtml(formatWeatherCondLabel(tmCond))) + '</div>' +
-            '<div class="wtom-stat"><i class="mdi mdi-weather-windy"></i>' + escapeHtml(tmWind) + '</div>' +
-            '<div class="wtom-stat"><i class="mdi mdi-sun-wireless-outline"></i>' + escapeHtml(tmUv) + '</div>' +
-          '</div>' +
-        '</div>';
-    } else {
-      tomorrowHtml =
-        '<div class="weather-tomorrow-card">' +
-          '<div class="wtom-head"><div class="wtom-kicker">Tomorrow</div></div>' +
-          '<div style="color:#94a3b8;font-size:16px;padding:24px 0;">' + (weatherForecastFetching ? 'Loading tomorrow\u2019s outlook...' : 'Extended forecast unavailable from this provider.') + '</div>' +
-        '</div>';
-    }
 
     var html =
       '<div class="weather-top-row">' +
@@ -3991,7 +4051,7 @@
           '</div>' +
           '<div class="weather-hero-summary"><i class="mdi mdi-weather-partly-cloudy"></i><span>' + escapeHtml(summaryBits.join(' \u00B7 ')) + '</span></div>' +
         '</div>' +
-        tomorrowHtml +
+        buildSunArcSvg(sunSt, now) +
       '</div>';
 
     // Hourly Forecast Slice based on selectedWeatherRange ('12h' | '24h' | 'tomorrow' | '48h')
@@ -4181,11 +4241,46 @@
     var cloudVal = cloudNum !== null ? (cloudNum + '%') : '--';
     var cloudSub = cloudNum !== null ? (cloudNum <= 15 ? 'Clear sky (' + (100 - cloudNum) + '% sunny)' : (cloudNum <= 55 ? 'Partly cloudy' : 'Mostly overcast')) : 'Sky coverage';
 
-    var pressVal = attrs.pressure !== undefined ? (attrs.pressure + ' ' + (attrs.pressure_unit || '')) : '--';
-    var visVal = attrs.visibility !== undefined ? ((Math.round(attrs.visibility * 10) / 10) + ' ' + (attrs.visibility_unit || 'mi')) : '--';
+    // Everyday Comfort / Feels Like cue
+    var feelsNum = attrs.apparent_temperature !== undefined ? parseFloat(attrs.apparent_temperature) : curNum;
+    var feelsVal = feelsNum !== null ? (Math.round(feelsNum) + tempUnit) : '--';
+    var feelsF = feelsNum !== null ? ((tempUnit.indexOf('C') !== -1) ? (feelsNum * 9 / 5 + 32) : feelsNum) : null;
+    var comfortCue = 'Comfortable';
+    if (feelsF !== null) {
+      if (feelsF < 40) { comfortCue = 'Cold \u00B7 Heavy coat'; }
+      else if (feelsF < 52) { comfortCue = 'Chilly \u00B7 Warm jacket'; }
+      else if (feelsF < 64) { comfortCue = 'Cool \u00B7 Light jacket'; }
+      else if (feelsF < 76) { comfortCue = 'Mild \u00B7 Comfortable'; }
+      else if (feelsF < 86) { comfortCue = 'Warm \u00B7 T-shirt weather'; }
+      else { comfortCue = 'Hot \u00B7 Stay hydrated'; }
+    }
+
+    // Everyday Rain Outlook (scans next 48h + 8-day forecast for the next meaningful rain window)
+    var rainTileVal = Math.round(maxRain24) + '%';
+    var rainTileSub = 'Dry next 24h';
+    if (maxRain24 >= 20 && firstRainHour) {
+      rainTileSub = 'Likely around ' + firstRainHour;
+    } else {
+      var nextRainDay = '';
+      var nextRainPct = 0;
+      for (var nr = 1; nr < daily.length; nr++) {
+        var nrp = daily[nr].precipitation_probability !== undefined ? Math.round(daily[nr].precipitation_probability) : 0;
+        if (nrp >= 25) {
+          var nDt = new Date(daily[nr].datetime);
+          nextRainDay = !isNaN(nDt.getTime()) ? dayNames[nDt.getDay()] : ('Day ' + (nr + 1));
+          nextRainPct = nrp;
+          break;
+        }
+      }
+      if (nextRainDay) {
+        rainTileSub = 'Next rain: ' + nextRainDay + ' (' + nextRainPct + '%)';
+      } else if (daily.length > 1) {
+        rainTileSub = 'Dry next ' + Math.min(8, daily.length) + ' days';
+      }
+    }
 
     var atmoHtml =
-      buildSunArcSvg(sunSt, now) +
+      buildMoonPhaseCardHtml(now) +
       '<div class="weather-atmo-grid">' +
         '<div class="weather-atmo-tile">' +
           '<div class="weather-atmo-head">' +
@@ -4214,14 +4309,14 @@
           '<div class="weather-metric-sub">' + escapeHtml(cloudSub) + '</div>' +
         '</div>' +
         '<div class="weather-atmo-tile">' +
-          '<div class="weather-metric-label"><i class="mdi mdi-gauge"></i>Pressure</div>' +
-          '<div class="weather-metric-val">' + escapeHtml(pressVal) + '</div>' +
-          '<div class="weather-metric-sub">Barometric</div>' +
+          '<div class="weather-metric-label"><i class="mdi mdi-umbrella-outline"></i>Rain Outlook</div>' +
+          '<div class="weather-metric-val">' + escapeHtml(rainTileVal) + '</div>' +
+          '<div class="weather-metric-sub">' + escapeHtml(rainTileSub) + '</div>' +
         '</div>' +
         '<div class="weather-atmo-tile">' +
-          '<div class="weather-metric-label"><i class="mdi mdi-eye-outline"></i>Visibility</div>' +
-          '<div class="weather-metric-val">' + escapeHtml(visVal) + '</div>' +
-          '<div class="weather-metric-sub">Clear distance</div>' +
+          '<div class="weather-metric-label"><i class="mdi mdi-thermometer-lines"></i>Feels Like</div>' +
+          '<div class="weather-metric-val">' + escapeHtml(feelsVal) + '</div>' +
+          '<div class="weather-metric-sub">' + escapeHtml(comfortCue) + '</div>' +
         '</div>' +
       '</div>';
 
@@ -4232,7 +4327,7 @@
           dailyHtml +
         '</div>' +
         '<div class="weather-panel weather-lower-right">' +
-          '<div class="weather-panel-head"><div class="energy-panel-title">Sun &amp; Atmosphere</div></div>' +
+          '<div class="weather-panel-head"><div class="energy-panel-title">Moon &amp; Atmosphere</div></div>' +
           atmoHtml +
         '</div>' +
       '</div>';
