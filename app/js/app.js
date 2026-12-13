@@ -3630,25 +3630,21 @@
   function buildWeatherHourlyChartSvg(items, tempUnit) {
     if (!items || items.length < 2) { return ''; }
     var w = 1280;
-    var h = 76;
-    var padL = 32;
-    var padR = 32;
-    var padTop = 21;
+    var h = 84;
+    var padL = 44;
+    var padR = 46;
+    var padTop = 22;
     var padBot = 19;
     var plotW = w - padL - padR;
     var plotH = h - padTop - padBot;
 
     var minT = 999;
     var maxT = -999;
-    var hasAnyRain = false;
     for (var i = 0; i < items.length; i++) {
       var t = items[i].temperature;
       if (t !== undefined && t !== null) {
         if (t < minT) { minT = t; }
         if (t > maxT) { maxT = t; }
-      }
-      if (items[i].precipitation_probability && items[i].precipitation_probability > 0) {
-        hasAnyRain = true;
       }
     }
     if (minT === 999) { return ''; }
@@ -3659,7 +3655,8 @@
     var barsHtml = '';
     var labelsHtml = '';
     var labelStep = items.length <= 12 ? 2 : (items.length <= 24 ? 3 : 6);
-    var barW = Math.max(8, Math.min(24, stepX * 0.55));
+    var barW = Math.max(10, Math.min(34, stepX * 0.48));
+    var baseLineY = h - padBot;
 
     for (var k = 0; k < items.length; k++) {
       var x = padL + k * stepX;
@@ -3667,46 +3664,64 @@
       var y = padTop + (1 - ((tv - minT) / span)) * plotH;
       pts.push(x.toFixed(1) + ',' + y.toFixed(1));
 
-      var rainPct = items[k].precipitation_probability ? Math.min(100, Math.max(0, items[k].precipitation_probability)) : 0;
+      var rainPct = items[k].precipitation_probability ? Math.min(100, Math.max(0, Math.round(items[k].precipitation_probability))) : 0;
       if (rainPct > 0) {
-        var bh = Math.max(4, (rainPct / 100) * (plotH * 0.65));
-        barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + (h - padBot - bh).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="rgba(56,189,248,0.28)" stroke="rgba(56,189,248,0.55)" stroke-width="1"/>';
+        var bh = Math.max(6, (rainPct / 100) * plotH);
+        var by = baseLineY - bh;
+        barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="url(#wRainBarGrad)" stroke="rgba(125,211,252,0.65)" stroke-width="1"/>';
+        if (rainPct >= 10 && (items.length <= 14 || k % 2 === 0)) {
+          barsHtml += '<text x="' + x.toFixed(1) + '" y="' + Math.max(padTop + 9, by - 3).toFixed(1) + '" text-anchor="middle" fill="#7dd3fc" font-size="10.5" font-weight="700">' + rainPct + '%</text>';
+        }
+      } else {
+        // Subtle 3px baseline bar marker so the hourly rain-bar track is clear even at 0%
+        barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + (baseLineY - 3).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="3" rx="1.5" fill="rgba(56,189,248,0.22)"/>';
       }
 
       if (k === 0 || k === items.length - 1 || (k % labelStep === 0 && (items.length - 1 - k) >= Math.ceil(labelStep / 2))) {
         labelsHtml +=
-          '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.6" fill="#0b1120" stroke="#fde047" stroke-width="2"/>' +
-          '<text x="' + x.toFixed(1) + '" y="' + (y - 9).toFixed(1) + '" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">' + Math.round(tv) + '\u00B0</text>' +
-          '<text x="' + x.toFixed(1) + '" y="' + (h - 6) + '" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="600">' + escapeHtml(formatHourLabel(items[k].datetime)) + '</text>';
+          '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.8" fill="#0b1120" stroke="#fde047" stroke-width="2.2"/>' +
+          '<text x="' + x.toFixed(1) + '" y="' + (y - 8).toFixed(1) + '" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">' + Math.round(tv) + '\u00B0</text>' +
+          '<text x="' + x.toFixed(1) + '" y="' + (h - 5) + '" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="600">' + escapeHtml(formatHourLabel(items[k].datetime)) + '</text>';
       }
     }
 
     var linePath = 'M ' + pts.join(' L ');
-    var areaPath = linePath + ' L ' + (padL + plotW).toFixed(1) + ',' + (h - padBot) + ' L ' + padL + ',' + (h - padBot) + ' Z';
-    var legendHtml = hasAnyRain
-      ? '<text x="' + (w - 14) + '" y="14" text-anchor="end" fill="#7dd3fc" font-size="11" font-weight="600">Bars = Rain Chance %</text>'
-      : '';
+    var midY = (padTop + baseLineY) / 2;
 
     return (
       '<div class="weather-chart-wrap">' +
-        '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="76">' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="82">' +
           '<defs>' +
-            '<linearGradient id="wTempFill" x1="0" y1="0" x2="0" y2="1">' +
-              '<stop offset="0%" stop-color="#facc15" stop-opacity="0.26"/>' +
-              '<stop offset="100%" stop-color="#38bdf8" stop-opacity="0.01"/>' +
-            '</linearGradient>' +
             '<linearGradient id="wTempLine" x1="0" y1="0" x2="1" y2="0">' +
-              '<stop offset="0%" stop-color="#7dd3fc"/>' +
-              '<stop offset="50%" stop-color="#86efac"/>' +
-              '<stop offset="100%" stop-color="#fde047"/>' +
+              '<stop offset="0%" stop-color="#fde047"/>' +
+              '<stop offset="55%" stop-color="#86efac"/>' +
+              '<stop offset="100%" stop-color="#fbbf24"/>' +
+            '</linearGradient>' +
+            '<linearGradient id="wRainBarGrad" x1="0" y1="0" x2="0" y2="1">' +
+              '<stop offset="0%" stop-color="#38bdf8" stop-opacity="0.72"/>' +
+              '<stop offset="100%" stop-color="#0284c7" stop-opacity="0.22"/>' +
             '</linearGradient>' +
           '</defs>' +
-          '<line x1="' + padL + '" y1="' + (h - padBot) + '" x2="' + (w - padR) + '" y2="' + (h - padBot) + '" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>' +
+          // Horizontal gridlines (0%, 50%, 100%)
+          '<line x1="' + padL + '" y1="' + padTop + '" x2="' + (w - padR) + '" y2="' + padTop + '" stroke="rgba(255,255,255,0.05)" stroke-width="1" stroke-dasharray="3 4"/>' +
+          '<line x1="' + padL + '" y1="' + midY.toFixed(1) + '" x2="' + (w - padR) + '" y2="' + midY.toFixed(1) + '" stroke="rgba(255,255,255,0.05)" stroke-width="1" stroke-dasharray="3 4"/>' +
+          '<line x1="' + padL + '" y1="' + baseLineY + '" x2="' + (w - padR) + '" y2="' + baseLineY + '" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>' +
+          // Left Y-axis (Temp) & Right Y-axis (Rain %)
+          '<text x="' + (padL - 8) + '" y="' + (padTop + 4) + '" text-anchor="end" fill="#fde68a" font-size="10" font-weight="600">' + Math.round(maxT) + '\u00B0</text>' +
+          '<text x="' + (padL - 8) + '" y="' + (baseLineY + 2) + '" text-anchor="end" fill="#94a3b8" font-size="10" font-weight="600">' + Math.round(minT) + '\u00B0</text>' +
+          '<text x="' + (w - padR + 8) + '" y="' + (padTop + 4) + '" text-anchor="start" fill="#7dd3fc" font-size="10" font-weight="600">100%</text>' +
+          '<text x="' + (w - padR + 8) + '" y="' + (midY + 3).toFixed(1) + '" text-anchor="start" fill="rgba(125,211,252,0.65)" font-size="9.5" font-weight="600">50%</text>' +
+          '<text x="' + (w - padR + 8) + '" y="' + (baseLineY + 2) + '" text-anchor="start" fill="#64748b" font-size="10" font-weight="600">0%</text>' +
+          // Top-right dual-series legend
+          '<line x1="' + (w - 208) + '" y1="9" x2="' + (w - 190) + '" y2="9" stroke="#fde047" stroke-width="3" stroke-linecap="round"/>' +
+          '<text x="' + (w - 185) + '" y="12.5" fill="#fde68a" font-size="10.5" font-weight="700">Temp</text>' +
+          '<rect x="' + (w - 134) + '" y="4" width="11" height="9" rx="2" fill="url(#wRainBarGrad)" stroke="rgba(125,211,252,0.7)" stroke-width="1"/>' +
+          '<text x="' + (w - 118) + '" y="12.5" fill="#7dd3fc" font-size="10.5" font-weight="700">Rain %</text>' +
+          // Series 1: Rain Chance Bars
           barsHtml +
-          '<path d="' + areaPath + '" fill="url(#wTempFill)"/>' +
+          // Series 2: Pure Temperature Line (no area fill so bars stay crystal clear)
           '<path d="' + linePath + '" fill="none" stroke="url(#wTempLine)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>' +
           labelsHtml +
-          legendHtml +
         '</svg>' +
       '</div>'
     );
