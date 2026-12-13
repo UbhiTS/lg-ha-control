@@ -80,6 +80,8 @@
   var peopleSensorSet = {};
   var weatherForecastCache = { entityId: null, daily: [], hourly: [], fetchedAt: 0 };
   var weatherForecastFetching = false;
+  var selectedWeatherRange = '12h'; // '12h' | '24h' | 'tomorrow' | '48h'
+  var selectedWeatherDayIdx = 0;
   var stats24hCache = {};
   var stats24hFetchedAt = 0;
   var stats24hFetching = false;
@@ -3604,6 +3606,210 @@
     return count > 0 ? Math.round(sum / count) : null;
   }
 
+  function findUvIndexValue(attrs, hourly) {
+    if (attrs && attrs.uv_index !== undefined && attrs.uv_index !== null && !isNaN(parseFloat(attrs.uv_index))) {
+      return parseFloat(attrs.uv_index);
+    }
+    if (client && client.states) {
+      for (var id in client.states) {
+        if (!client.states.hasOwnProperty(id) || getDomain(id) !== 'sensor') { continue; }
+        if (/uv_index|uv$/i.test(id)) {
+          var v = parseFloat(client.states[id].state);
+          if (!isNaN(v)) { return v; }
+        }
+      }
+    }
+    if (hourly && hourly.length > 0 && hourly[0].uv_index !== undefined) {
+      return parseFloat(hourly[0].uv_index);
+    }
+    return null;
+  }
+
+  function buildWeatherHourlyChartSvg(items, tempUnit) {
+    if (!items || items.length < 2) { return ''; }
+    var w = 1280;
+    var h = 112;
+    var padL = 34;
+    var padR = 34;
+    var padTop = 26;
+    var padBot = 24;
+    var plotW = w - padL - padR;
+    var plotH = h - padTop - padBot;
+
+    var minT = 999;
+    var maxT = -999;
+    var hasAnyRain = false;
+    for (var i = 0; i < items.length; i++) {
+      var t = items[i].temperature;
+      if (t !== undefined && t !== null) {
+        if (t < minT) { minT = t; }
+        if (t > maxT) { maxT = t; }
+      }
+      if (items[i].precipitation_probability && items[i].precipitation_probability > 0) {
+        hasAnyRain = true;
+      }
+    }
+    if (minT === 999) { return ''; }
+    var span = Math.max(4, maxT - minT);
+    var stepX = plotW / (items.length - 1);
+
+    var pts = [];
+    var barsHtml = '';
+    var labelsHtml = '';
+    var labelStep = items.length <= 12 ? 2 : (items.length <= 24 ? 3 : 6);
+    var barW = Math.max(8, Math.min(24, stepX * 0.55));
+
+    for (var k = 0; k < items.length; k++) {
+      var x = padL + k * stepX;
+      var tv = items[k].temperature !== undefined ? items[k].temperature : minT;
+      var y = padTop + (1 - ((tv - minT) / span)) * plotH;
+      pts.push(x.toFixed(1) + ',' + y.toFixed(1));
+
+      var rainPct = items[k].precipitation_probability ? Math.min(100, Math.max(0, items[k].precipitation_probability)) : 0;
+      if (rainPct > 0) {
+        var bh = Math.max(4, (rainPct / 100) * (plotH * 0.65));
+        barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + (h - padBot - bh).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="rgba(56,189,248,0.28)" stroke="rgba(56,189,248,0.55)" stroke-width="1"/>';
+      }
+
+      if (k === 0 || k === items.length - 1 || (k % labelStep === 0 && (items.length - 1 - k) >= Math.ceil(labelStep / 2))) {
+        labelsHtml +=
+          '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.6" fill="#0b1120" stroke="#fde047" stroke-width="2"/>' +
+          '<text x="' + x.toFixed(1) + '" y="' + (y - 9).toFixed(1) + '" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">' + Math.round(tv) + '\u00B0</text>' +
+          '<text x="' + x.toFixed(1) + '" y="' + (h - 6) + '" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="600">' + escapeHtml(formatHourLabel(items[k].datetime)) + '</text>';
+      }
+    }
+
+    var linePath = 'M ' + pts.join(' L ');
+    var areaPath = linePath + ' L ' + (padL + plotW).toFixed(1) + ',' + (h - padBot) + ' L ' + padL + ',' + (h - padBot) + ' Z';
+    var legendHtml = hasAnyRain
+      ? '<text x="' + (w - 14) + '" y="14" text-anchor="end" fill="#7dd3fc" font-size="11" font-weight="600">Bars = Rain Chance %</text>'
+      : '';
+
+    return (
+      '<div class="weather-chart-wrap">' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="112">' +
+          '<defs>' +
+            '<linearGradient id="wTempFill" x1="0" y1="0" x2="0" y2="1">' +
+              '<stop offset="0%" stop-color="#facc15" stop-opacity="0.26"/>' +
+              '<stop offset="100%" stop-color="#38bdf8" stop-opacity="0.01"/>' +
+            '</linearGradient>' +
+            '<linearGradient id="wTempLine" x1="0" y1="0" x2="1" y2="0">' +
+              '<stop offset="0%" stop-color="#7dd3fc"/>' +
+              '<stop offset="50%" stop-color="#86efac"/>' +
+              '<stop offset="100%" stop-color="#fde047"/>' +
+            '</linearGradient>' +
+          '</defs>' +
+          '<line x1="' + padL + '" y1="' + (h - padBot) + '" x2="' + (w - padR) + '" y2="' + (h - padBot) + '" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>' +
+          barsHtml +
+          '<path d="' + areaPath + '" fill="url(#wTempFill)"/>' +
+          '<path d="' + linePath + '" fill="none" stroke="url(#wTempLine)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>' +
+          labelsHtml +
+          legendHtml +
+        '</svg>' +
+      '</div>'
+    );
+  }
+
+  function buildSunArcSvg(sunSt, now) {
+    var attrs = sunSt && sunSt.attributes ? sunSt.attributes : {};
+    var riseDate = attrs.next_rising ? new Date(attrs.next_rising) : null;
+    var setDate = attrs.next_setting ? new Date(attrs.next_setting) : null;
+    var riseH = riseDate && !isNaN(riseDate.getTime()) ? (riseDate.getHours() + riseDate.getMinutes() / 60) : 6.8;
+    var setH = setDate && !isNaN(setDate.getTime()) ? (setDate.getHours() + setDate.getMinutes() / 60) : 17.5;
+    if (setH <= riseH) { setH = riseH + 10; }
+    var nowH = now.getHours() + now.getMinutes() / 60;
+    var isDay = sunSt ? (sunSt.state === 'above_horizon') : (nowH >= riseH && nowH < setH);
+    var prog = (nowH - riseH) / (setH - riseH);
+    if (prog < 0) { prog = 0; }
+    if (prog > 1) { prog = 1; }
+
+    var x0 = 36;
+    var x1 = 364;
+    var horizonY = 78;
+    var peakY = 18;
+    var midX = (x0 + x1) / 2;
+    // Quadratic Bezier: B(t) = (1-t)^2 P0 + 2(1-t)t P1 + t^2 P2 with ctrlY chosen so peak at t=0.5 hits peakY
+    var ctrlY = 2 * peakY - horizonY;
+    var mt = 1 - prog;
+    var sunX = mt * mt * x0 + 2 * mt * prog * midX + prog * prog * x1;
+    var sunY = mt * mt * horizonY + 2 * mt * prog * ctrlY + prog * prog * horizonY;
+
+    var dayMins = Math.round((setH - riseH) * 60);
+    var dayLenStr = Math.floor(dayMins / 60) + 'h ' + (dayMins % 60) + 'm daylight';
+    var statusStr = '';
+    if (isDay) {
+      var remMin = Math.max(0, Math.round((setH - nowH) * 60));
+      statusStr = remMin >= 60 ? (Math.floor(remMin / 60) + 'h ' + (remMin % 60) + 'm until sunset') : (remMin + 'm until sunset');
+    } else {
+      statusStr = 'Below horizon' + (attrs.next_rising ? (' \u00B7 Sunrise ' + formatShortTime(attrs.next_rising)) : '');
+    }
+
+    var orbHtml = isDay
+      ? ('<circle cx="' + sunX.toFixed(1) + '" cy="' + sunY.toFixed(1) + '" r="13" fill="rgba(251,191,36,0.22)"/>' +
+         '<circle cx="' + sunX.toFixed(1) + '" cy="' + sunY.toFixed(1) + '" r="7" fill="#fbbf24" stroke="#ffffff" stroke-width="2"/>')
+      : ('<circle cx="' + (nowH >= setH ? (x1 - 10) : (x0 + 10)) + '" cy="' + (horizonY + 8) + '" r="6" fill="#7dd3fc" opacity="0.85"/>');
+
+    return (
+      '<div class="weather-sun-card">' +
+        '<div class="weather-atmo-head" style="margin-bottom:6px;">' +
+          '<div class="weather-metric-label" style="margin-bottom:0;"><i class="mdi mdi-weather-sunset"></i>Sun Path</div>' +
+          '<span style="font-size:13px;font-weight:600;color:#fde68a;">' + escapeHtml(statusStr) + '</span>' +
+        '</div>' +
+        '<svg viewBox="0 0 400 96" width="100%" height="92">' +
+          '<defs>' +
+            '<linearGradient id="sunArcGrad" x1="0" y1="0" x2="1" y2="0">' +
+              '<stop offset="0%" stop-color="#fb923c"/>' +
+              '<stop offset="50%" stop-color="#fde047"/>' +
+              '<stop offset="100%" stop-color="#f97316"/>' +
+            '</linearGradient>' +
+          '</defs>' +
+          '<line x1="14" y1="' + horizonY + '" x2="386" y2="' + horizonY + '" stroke="rgba(148,163,184,0.28)" stroke-width="1.5" stroke-dasharray="4 4"/>' +
+          '<path d="M ' + x0 + ' ' + horizonY + ' Q ' + midX + ' ' + ctrlY + ' ' + x1 + ' ' + horizonY + '" fill="none" stroke="url(#sunArcGrad)" stroke-width="3" opacity="' + (isDay ? '0.9' : '0.35') + '"/>' +
+          '<circle cx="' + x0 + '" cy="' + horizonY + '" r="3.5" fill="#fb923c"/>' +
+          '<circle cx="' + x1 + '" cy="' + horizonY + '" r="3.5" fill="#f97316"/>' +
+          orbHtml +
+          '<text x="' + midX + '" y="92" text-anchor="middle" fill="#94a3b8" font-size="11.5" font-weight="600">' + escapeHtml(dayLenStr) + '</text>' +
+        '</svg>' +
+        '<div class="weather-sun-times">' +
+          '<span>Sunrise <strong>' + escapeHtml(attrs.next_rising ? formatShortTime(attrs.next_rising) : '--') + '</strong></span>' +
+          '<span>Solar Noon <strong>' + escapeHtml(attrs.next_noon ? formatShortTime(attrs.next_noon) : '--') + '</strong></span>' +
+          '<span>Sunset <strong>' + escapeHtml(attrs.next_setting ? formatShortTime(attrs.next_setting) : '--') + '</strong></span>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildWindCompassSvg(bearingDeg) {
+    var hasBearing = bearingDeg !== undefined && bearingDeg !== null && !isNaN(parseFloat(bearingDeg));
+    var cx = 26;
+    var cy = 26;
+    var arrowHtml = '';
+    if (hasBearing) {
+      // Compass bearing: 0=N (up), 90=E (right), 180=S (down), 270=W (left)
+      var rad = ((parseFloat(bearingDeg) - 90) * Math.PI) / 180;
+      var tipX = cx + Math.cos(rad) * 15;
+      var tipY = cy + Math.sin(rad) * 15;
+      var tailX = cx - Math.cos(rad) * 10;
+      var tailY = cy - Math.sin(rad) * 10;
+      var leftX = cx + Math.cos(rad + 2.4) * 7;
+      var leftY = cy + Math.sin(rad + 2.4) * 7;
+      var rightX = cx + Math.cos(rad - 2.4) * 7;
+      var rightY = cy + Math.sin(rad - 2.4) * 7;
+      arrowHtml = '<polygon points="' + tipX.toFixed(1) + ',' + tipY.toFixed(1) + ' ' + leftX.toFixed(1) + ',' + leftY.toFixed(1) + ' ' + tailX.toFixed(1) + ',' + tailY.toFixed(1) + ' ' + rightX.toFixed(1) + ',' + rightY.toFixed(1) + '" fill="#38bdf8"/>';
+    }
+    return (
+      '<svg viewBox="0 0 52 52" width="46" height="46">' +
+        '<circle cx="26" cy="26" r="22" fill="rgba(15,23,42,0.7)" stroke="rgba(148,163,184,0.28)" stroke-width="1.8"/>' +
+        '<text x="26" y="10" text-anchor="middle" fill="#94a3b8" font-size="8" font-weight="700">N</text>' +
+        '<text x="44" y="29" text-anchor="middle" fill="#64748b" font-size="7.5" font-weight="700">E</text>' +
+        '<text x="26" y="47" text-anchor="middle" fill="#64748b" font-size="7.5" font-weight="700">S</text>' +
+        '<text x="8" y="29" text-anchor="middle" fill="#64748b" font-size="7.5" font-weight="700">W</text>' +
+        arrowHtml +
+        '<circle cx="26" cy="26" r="2.5" fill="#ffffff"/>' +
+      '</svg>'
+    );
+  }
+
   function renderWeatherTab(titleEl, subEl, actionsEl, bodyEl) {
     var w = getPrimaryWeatherEntity();
     titleEl.textContent = 'Weather & Forecast';
@@ -3615,12 +3821,32 @@
     }
 
     ensureWeatherForecast(w.entity_id, false);
+    var now = new Date();
     var attrs = w.attributes || {};
     var tempUnit = attrs.temperature_unit || '\u00B0';
-    var cond = (w.state || '').toLowerCase();
-    var mdi = getWeatherMdiIcon(cond);
+    var windUnit = attrs.wind_speed_unit || 'mph';
+    var precipUnit = attrs.precipitation_unit || 'in';
+    var sunSt = client.states['sun.sun'];
+    var sunAttrs = sunSt ? (sunSt.attributes || {}) : {};
+    var riseDate = sunAttrs.next_rising ? new Date(sunAttrs.next_rising) : null;
+    var setDate = sunAttrs.next_setting ? new Date(sunAttrs.next_setting) : null;
+    var riseHour = riseDate && !isNaN(riseDate.getTime()) ? (riseDate.getHours() + riseDate.getMinutes() / 60) : 6.8;
+    var setHour = setDate && !isNaN(setDate.getTime()) ? (setDate.getHours() + setDate.getMinutes() / 60) : 17.5;
+
+    function nightAdjust(rawCond, isoStr) {
+      var lc = (rawCond || 'partlycloudy').toLowerCase();
+      if (lc !== 'sunny') { return lc; }
+      var dt = isoStr ? new Date(isoStr) : now;
+      if (isNaN(dt.getTime())) { return lc; }
+      var hDec = dt.getHours() + dt.getMinutes() / 60;
+      return (hDec < riseHour || hDec >= setHour) ? 'clear-night' : 'sunny';
+    }
+
+    var rawCond = (w.state || '').toLowerCase();
+    var cond = (sunSt && sunSt.state === 'below_horizon' && rawCond === 'sunny') ? 'clear-night' : rawCond;
     var condLabel = formatWeatherCondLabel(cond);
-    var curTemp = attrs.temperature !== undefined ? Math.round(attrs.temperature) + tempUnit : '--';
+    var curNum = attrs.temperature !== undefined && attrs.temperature !== null ? parseFloat(attrs.temperature) : null;
+    var curTemp = curNum !== null ? (Math.round(curNum) + tempUnit) : '--';
     var feelsLike = attrs.apparent_temperature !== undefined ? ('Feels like ' + Math.round(attrs.apparent_temperature) + tempUnit) : '';
     var indoorAvg = getIndoorAvgTemp();
 
@@ -3632,11 +3858,6 @@
       showToast('Refreshing weather forecast...');
     };
 
-    var sunSt = client.states['sun.sun'];
-    var sunAttrs = sunSt ? (sunSt.attributes || {}) : {};
-    var sunriseStr = sunAttrs.next_rising ? formatShortTime(sunAttrs.next_rising) : '--';
-    var sunsetStr = sunAttrs.next_setting ? formatShortTime(sunAttrs.next_setting) : '--';
-
     var daily = (weatherForecastCache.entityId === w.entity_id) ? weatherForecastCache.daily : [];
     var hourly = (weatherForecastCache.entityId === w.entity_id) ? weatherForecastCache.hourly : [];
     var todayHL = '';
@@ -3645,69 +3866,209 @@
         (daily[0].templow !== undefined ? ('  \u00B7  L: ' + Math.round(daily[0].templow) + '\u00B0') : '');
     }
 
-    var humStr = attrs.humidity !== undefined ? (Math.round(attrs.humidity) + '%') : '--';
-    var windStr = attrs.wind_speed !== undefined ? (Math.round(attrs.wind_speed) + ' ' + (attrs.wind_speed_unit || 'mph') + formatCompassBearing(attrs.wind_bearing)) : '--';
-    var pressStr = attrs.pressure !== undefined ? (attrs.pressure + ' ' + (attrs.pressure_unit || '')) : '--';
-    var visOrUvLabel = attrs.uv_index !== undefined ? 'UV Index' : 'Visibility';
-    var visOrUvIcon = attrs.uv_index !== undefined ? 'mdi-white-balance-sunny' : 'mdi-eye-outline';
-    var visOrUvVal = attrs.uv_index !== undefined
-      ? ('' + Math.round(attrs.uv_index * 10) / 10)
-      : (attrs.visibility !== undefined ? (Math.round(attrs.visibility * 10) / 10 + ' ' + (attrs.visibility_unit || 'mi')) : '--');
+    // Smart natural-language outlook summary from live hourly & daily data
+    var maxRain24 = 0;
+    var firstRainHour = '';
+    var nowMs = now.getTime();
+    var futureHourly = [];
+    for (var fh = 0; fh < hourly.length; fh++) {
+      var hDt0 = new Date(hourly[fh].datetime);
+      if (isNaN(hDt0.getTime()) || hDt0.getTime() >= (nowMs - 1800000)) {
+        futureHourly.push(hourly[fh]);
+        if (futureHourly.length <= 24) {
+          var rp = hourly[fh].precipitation_probability || 0;
+          if (rp > maxRain24) { maxRain24 = rp; }
+          if (!firstRainHour && rp >= 30) { firstRainHour = formatHourLabel(hourly[fh].datetime); }
+        }
+      }
+    }
+    var summaryBits = [];
+    if (maxRain24 >= 30) {
+      summaryBits.push('Rain possible around ' + firstRainHour + ' (up to ' + Math.round(maxRain24) + '%)');
+    } else if (attrs.cloud_coverage !== undefined) {
+      var clearPctNow = Math.max(0, Math.min(100, Math.round(100 - parseFloat(attrs.cloud_coverage))));
+      summaryBits.push(clearPctNow >= 75 ? (clearPctNow + '% clear sky') : (Math.round(attrs.cloud_coverage) + '% cloud cover'));
+      summaryBits.push('0% rain next 24h');
+    } else {
+      summaryBits.push(condLabel + ' conditions');
+      summaryBits.push(Math.round(maxRain24) + '% max rain chance next 24h');
+    }
+    if (daily.length > 0 && daily[0].templow !== undefined) {
+      summaryBits.push('Low ' + Math.round(daily[0].templow) + tempUnit + ' tonight');
+    }
+    if (attrs.wind_gust_speed !== undefined && parseFloat(attrs.wind_gust_speed) >= 15) {
+      summaryBits.push('Gusts up to ' + Math.round(attrs.wind_gust_speed) + ' ' + windUnit);
+    }
+
+    var heroTint = cond === 'sunny' ? ' is-sunny' : (cond === 'clear-night' ? ' is-night' : ((cond === 'rainy' || cond === 'pouring' || cond === 'lightning-rainy') ? ' is-rain' : ''));
+    var indoorChipHtml = '';
+    if (indoorAvg !== null) {
+      var deltaStr = '';
+      if (curNum !== null) {
+        var diff = Math.round(indoorAvg - curNum);
+        if (diff > 0) { deltaStr = ' \u00B7 +' + diff + '\u00B0 warmer'; }
+        else if (diff < 0) { deltaStr = ' \u00B7 ' + diff + '\u00B0 cooler'; }
+      }
+      indoorChipHtml = '<div class="weather-indoor-chip"><i class="mdi mdi-home-thermometer"></i>Inside ' + indoorAvg + tempUnit + escapeHtml(deltaStr) + '</div>';
+    }
+
+    // Tomorrow Spotlight Card
+    var tomorrowHtml = '';
+    var dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    if (daily.length > 1) {
+      var tm = daily[1];
+      var tmDt = new Date(tm.datetime);
+      var tmDateStr = !isNaN(tmDt.getTime()) ? (dayNames[tmDt.getDay()] + ', ' + shortMonths[tmDt.getMonth()] + ' ' + tmDt.getDate()) : 'Tomorrow';
+      var tmCond = (tm.condition || 'partlycloudy').toLowerCase();
+      if (tmCond === 'clear-night') { tmCond = 'sunny'; }
+      var tmRain = tm.precipitation_probability !== undefined ? Math.round(tm.precipitation_probability) : 0;
+      var tmCloud = tm.cloud_coverage !== undefined ? Math.round(tm.cloud_coverage) : null;
+      var tmSunPct = tmCloud !== null ? Math.max(0, 100 - tmCloud) : null;
+      var tmWind = tm.wind_speed !== undefined ? (Math.round(tm.wind_speed) + ' ' + windUnit + formatCompassBearing(tm.wind_bearing)) : '--';
+      var tmUv = tm.uv_index !== undefined ? ('UV ' + (Math.round(tm.uv_index * 10) / 10)) : (tm.humidity !== undefined ? (Math.round(tm.humidity) + '% Humidity') : '--');
+      tomorrowHtml =
+        '<div class="weather-tomorrow-card">' +
+          '<div class="wtom-head">' +
+            '<div class="wtom-kicker">Tomorrow \u00B7 ' + escapeHtml(tmDateStr) + '</div>' +
+            '<div class="wtom-cond-pill">' + escapeHtml(formatWeatherCondLabel(tmCond)) + '</div>' +
+          '</div>' +
+          '<div class="wtom-mid">' +
+            '<div class="wtom-svg">' + buildWeatherIconSvg(tmCond, 62) + '</div>' +
+            '<div>' +
+              '<div class="wtom-temps">' + (tm.temperature !== undefined ? Math.round(tm.temperature) + '\u00B0' : '--') + '<span>/ ' + (tm.templow !== undefined ? Math.round(tm.templow) + '\u00B0' : '--') + '</span></div>' +
+              '<div class="wtom-sub">' + escapeHtml(tmRain >= 30 ? ('Rain likely (' + tmRain + '%)') : (tmSunPct !== null ? (tmSunPct + '% sunny \u00B7 ' + tmRain + '% rain chance') : (tmRain + '% rain chance'))) + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="wtom-pills">' +
+            '<div class="wtom-stat is-rain"><i class="mdi mdi-water-percent"></i>' + tmRain + '% Rain' + (tm.precipitation && tm.precipitation > 0 ? (' (' + tm.precipitation + ' ' + precipUnit + ')') : '') + '</div>' +
+            '<div class="wtom-stat is-sun"><i class="mdi mdi-white-balance-sunny"></i>' + (tmSunPct !== null ? (tmSunPct + '% Sunny') : escapeHtml(formatWeatherCondLabel(tmCond))) + '</div>' +
+            '<div class="wtom-stat"><i class="mdi mdi-weather-windy"></i>' + escapeHtml(tmWind) + '</div>' +
+            '<div class="wtom-stat"><i class="mdi mdi-sun-wireless-outline"></i>' + escapeHtml(tmUv) + '</div>' +
+          '</div>' +
+        '</div>';
+    } else {
+      tomorrowHtml =
+        '<div class="weather-tomorrow-card">' +
+          '<div class="wtom-head"><div class="wtom-kicker">Tomorrow</div></div>' +
+          '<div style="color:#94a3b8;font-size:16px;padding:24px 0;">' + (weatherForecastFetching ? 'Loading tomorrow\u2019s outlook...' : 'Extended forecast unavailable from this provider.') + '</div>' +
+        '</div>';
+    }
 
     var html =
       '<div class="weather-top-row">' +
-        '<div class="weather-hero-card">' +
-          '<div class="weather-hero-left">' +
-            '<div class="weather-hero-icon' + (cond === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + mdi + '"></i></div>' +
-            '<div>' +
-              '<div class="weather-hero-temp">' + escapeHtml(curTemp) + '</div>' +
-              '<div class="weather-hero-cond">' + escapeHtml(condLabel) + '</div>' +
-              (feelsLike ? '<div class="weather-hero-meta">' + escapeHtml(feelsLike) + '</div>' : '') +
+        '<div class="weather-hero-card' + heroTint + '">' +
+          '<div class="weather-hero-main">' +
+            '<div class="weather-hero-left">' +
+              '<div class="weather-hero-svg">' + buildWeatherIconSvg(cond, 92) + '</div>' +
+              '<div>' +
+                '<div class="weather-hero-temp">' + escapeHtml(curTemp) + '</div>' +
+                '<div class="weather-hero-cond">' + escapeHtml(condLabel) + '</div>' +
+                (feelsLike ? '<div class="weather-hero-meta">' + escapeHtml(feelsLike) + '</div>' : '') +
+              '</div>' +
+            '</div>' +
+            '<div class="weather-hero-right">' +
+              (todayHL ? '<div class="weather-hl-badge">' + escapeHtml(todayHL) + '</div>' : '') +
+              indoorChipHtml +
             '</div>' +
           '</div>' +
-          '<div class="weather-hero-right">' +
-            (todayHL ? '<div class="weather-hl-badge">' + escapeHtml(todayHL) + '</div>' : '') +
-            (indoorAvg !== null ? '<div class="weather-indoor-chip"><i class="mdi mdi-home-thermometer"></i>Indoor Avg: ' + indoorAvg + '\u00B0</div>' : '') +
-          '</div>' +
+          '<div class="weather-hero-summary"><i class="mdi mdi-weather-partly-cloudy"></i><span>' + escapeHtml(summaryBits.join(' \u00B7 ')) + '</span></div>' +
         '</div>' +
-        '<div class="weather-metrics-panel">' +
-          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi mdi-water-percent"></i>Humidity</div><div class="weather-metric-val">' + escapeHtml(humStr) + '</div></div>' +
-          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi mdi-weather-windy"></i>Wind</div><div class="weather-metric-val">' + escapeHtml(windStr) + '</div></div>' +
-          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi mdi-gauge"></i>Pressure</div><div class="weather-metric-val">' + escapeHtml(pressStr) + '</div></div>' +
-          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi mdi-weather-sunset-up"></i>Sunrise</div><div class="weather-metric-val">' + escapeHtml(sunriseStr) + '</div></div>' +
-          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi mdi-weather-sunset-down"></i>Sunset</div><div class="weather-metric-val">' + escapeHtml(sunsetStr) + '</div></div>' +
-          '<div class="weather-metric-card"><div class="weather-metric-label"><i class="mdi ' + visOrUvIcon + '"></i>' + visOrUvLabel + '</div><div class="weather-metric-val">' + escapeHtml(visOrUvVal) + '</div></div>' +
-        '</div>' +
+        tomorrowHtml +
       '</div>';
 
-    // Hourly Panel (up to 8 upcoming hours in crisp 4x2 grid)
-    var hourlyHtml = '';
-    if (hourly.length > 0) {
-      hourlyHtml = '<div class="weather-hourly-grid">';
-      var hLim = Math.min(8, hourly.length);
-      for (var hi = 0; hi < hLim; hi++) {
-        var hr = hourly[hi];
-        var hMdi = getWeatherMdiIcon(hr.condition);
-        var hRain = (hr.precipitation_probability !== undefined && hr.precipitation_probability > 0)
-          ? ('<i class="mdi mdi-water"></i> ' + Math.round(hr.precipitation_probability) + '%')
-          : '';
-        hourlyHtml +=
-          '<div class="weather-hour-card">' +
-            '<div class="weather-hour-time">' + escapeHtml(formatHourLabel(hr.datetime)) + '</div>' +
-            '<div class="weather-hour-icon' + (hr.condition === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + hMdi + '"></i></div>' +
-            '<div class="weather-hour-temp">' + (hr.temperature !== undefined ? Math.round(hr.temperature) + '\u00B0' : '--') + '</div>' +
-            '<div class="weather-hour-rain">' + hRain + '</div>' +
-          '</div>';
+    // Hourly Forecast Slice based on selectedWeatherRange ('12h' | '24h' | 'tomorrow' | '48h')
+    var chartItems = [];
+    var cardItems = [];
+    var tomorrowDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    var tomY = tomorrowDate.getFullYear();
+    var tomM = tomorrowDate.getMonth();
+    var tomD = tomorrowDate.getDate();
+
+    if (selectedWeatherRange === '12h') {
+      chartItems = futureHourly.slice(0, 12);
+      cardItems = chartItems.slice(0, 12);
+    } else if (selectedWeatherRange === '24h') {
+      chartItems = futureHourly.slice(0, 24);
+      for (var h24 = 0; h24 < chartItems.length && cardItems.length < 12; h24 += 2) { cardItems.push(chartItems[h24]); }
+    } else if (selectedWeatherRange === 'tomorrow') {
+      for (var ht = 0; ht < hourly.length; ht++) {
+        var tdt = new Date(hourly[ht].datetime);
+        if (!isNaN(tdt.getTime()) && tdt.getFullYear() === tomY && tdt.getMonth() === tomM && tdt.getDate() === tomD) {
+          chartItems.push(hourly[ht]);
+        }
       }
-      hourlyHtml += '</div>';
+      if (chartItems.length === 0) { chartItems = futureHourly.slice(12, 36); }
+      var tStep = chartItems.length > 12 ? Math.ceil(chartItems.length / 12) : 1;
+      for (var tc = 0; tc < chartItems.length && cardItems.length < 12; tc += tStep) { cardItems.push(chartItems[tc]); }
     } else {
-      hourlyHtml = '<div style="color:#94a3b8;font-size:17px;padding:18px 0;">' + (weatherForecastFetching ? 'Loading hourly forecast...' : 'Hourly forecast not provided by this weather service.') + '</div>';
+      chartItems = futureHourly.slice(0, 48);
+      var fStep = chartItems.length > 12 ? Math.ceil(chartItems.length / 12) : 1;
+      for (var h48 = 0; h48 < chartItems.length && cardItems.length < 12; h48 += fStep) { cardItems.push(chartItems[h48]); }
     }
 
-    // Daily Panel (up to 6 days with proportional temperature range bar)
+    var hourlyBodyHtml = '';
+    if (cardItems.length > 0) {
+      hourlyBodyHtml += buildWeatherHourlyChartSvg(chartItems, tempUnit);
+      hourlyBodyHtml += '<div class="weather-hourly-grid">';
+      var todayDateNum = now.getDate();
+      for (var hi = 0; hi < cardItems.length; hi++) {
+        var hr = cardItems[hi];
+        var hDt = new Date(hr.datetime);
+        var hDayTag = (!isNaN(hDt.getTime()) && hDt.getDate() !== todayDateNum && selectedWeatherRange !== 'tomorrow')
+          ? ('<span class="weather-hour-day">' + dayNames[hDt.getDay()] + '</span>')
+          : '';
+        var hCond = nightAdjust(hr.condition, hr.datetime);
+        var hRainPct = hr.precipitation_probability !== undefined ? Math.round(hr.precipitation_probability) : 0;
+        var hMetaHtml = '';
+        if (hRainPct > 0) {
+          hMetaHtml = '<div class="weather-hour-meta rain"><i class="mdi mdi-water"></i>' + hRainPct + '%</div>';
+        } else if (hr.cloud_coverage !== undefined) {
+          var hSun = Math.max(0, 100 - Math.round(hr.cloud_coverage));
+          var hDecNow = !isNaN(hDt.getTime()) ? (hDt.getHours() + hDt.getMinutes() / 60) : 12;
+          var hIsNight = (hDecNow < riseHour || hDecNow >= setHour);
+          hMetaHtml = hSun >= 70
+            ? (hIsNight
+                ? '<div class="weather-hour-meta"><i class="mdi mdi-weather-night" style="color:#7dd3fc;"></i>' + hSun + '% clear</div>'
+                : '<div class="weather-hour-meta sun"><i class="mdi mdi-white-balance-sunny"></i>' + hSun + '% sun</div>')
+            : '<div class="weather-hour-meta"><i class="mdi mdi-cloud-outline"></i>' + Math.round(hr.cloud_coverage) + '% cloud</div>';
+        } else if (hr.wind_speed !== undefined) {
+          hMetaHtml = '<div class="weather-hour-meta"><i class="mdi mdi-weather-windy"></i>' + Math.round(hr.wind_speed) + ' ' + escapeHtml(windUnit) + '</div>';
+        } else {
+          hMetaHtml = '<div class="weather-hour-meta">0% rain</div>';
+        }
+        hourlyBodyHtml +=
+          '<div class="weather-hour-card' + (hRainPct >= 30 ? ' is-rain' : '') + '">' +
+            '<div class="weather-hour-time">' + escapeHtml(formatHourLabel(hr.datetime)) + hDayTag + '</div>' +
+            '<div class="weather-hour-icon">' + buildWeatherIconSvg(hCond, 34) + '</div>' +
+            '<div class="weather-hour-temp">' + (hr.temperature !== undefined ? Math.round(hr.temperature) + '\u00B0' : '--') + '</div>' +
+            hMetaHtml +
+          '</div>';
+      }
+      hourlyBodyHtml += '</div>';
+    } else {
+      hourlyBodyHtml = '<div style="color:#94a3b8;font-size:17px;padding:18px 0;">' + (weatherForecastFetching ? 'Loading hourly forecast...' : 'Hourly forecast not provided by this weather service.') + '</div>';
+    }
+
+    html +=
+      '<div class="weather-panel">' +
+        '<div class="weather-panel-head">' +
+          '<div class="energy-panel-title">Hourly Temperature &amp; Rain Outlook</div>' +
+          '<div class="weather-range-group">' +
+            '<button class="weather-range-btn focusable' + (selectedWeatherRange === '12h' ? ' active' : '') + '" data-focus-id="wrange-12h" data-wrange="12h">Next 12h</button>' +
+            '<button class="weather-range-btn focusable' + (selectedWeatherRange === '24h' ? ' active' : '') + '" data-focus-id="wrange-24h" data-wrange="24h">Next 24h</button>' +
+            '<button class="weather-range-btn focusable' + (selectedWeatherRange === 'tomorrow' ? ' active' : '') + '" data-focus-id="wrange-tom" data-wrange="tomorrow">Tomorrow</button>' +
+            (futureHourly.length > 26 ? ('<button class="weather-range-btn focusable' + (selectedWeatherRange === '48h' ? ' active' : '') + '" data-focus-id="wrange-48h" data-wrange="48h">48 Hours</button>') : '') +
+          '</div>' +
+        '</div>' +
+        hourlyBodyHtml +
+      '</div>';
+
+    // Extended 8-Day Forecast with Current Temp Dot on Today + Clickable Day Detail Strip
     var dailyHtml = '';
     if (daily.length > 0) {
-      var dLim = Math.min(6, daily.length);
+      var dLim = Math.min(8, daily.length);
+      if (selectedWeatherDayIdx >= dLim) { selectedWeatherDayIdx = 0; }
       var minAll = 999;
       var maxAll = -999;
       for (var di = 0; di < dLim; di++) {
@@ -3717,46 +4078,164 @@
         if (dhi !== undefined && dhi > maxAll) { maxAll = dhi; }
       }
       var span = Math.max(1, maxAll - minAll);
-      var dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
       for (var dj = 0; dj < dLim; dj++) {
         var dy = daily[dj];
         var dt = new Date(dy.datetime);
         var dayLbl = dj === 0 ? 'Today' : (isNaN(dt.getTime()) ? ('Day ' + (dj + 1)) : dayNames[dt.getDay()]);
-        var dMdi = getWeatherMdiIcon(dy.condition);
-        var dRainStr = (dy.precipitation_probability !== undefined && dy.precipitation_probability > 0)
-          ? (Math.round(dy.precipitation_probability) + '%')
-          : '';
+        var dateTag = !isNaN(dt.getTime()) ? (shortMonths[dt.getMonth()] + ' ' + dt.getDate()) : '';
+        var dCond = (dy.condition || 'partlycloudy').toLowerCase();
+        if (dCond === 'clear-night') { dCond = 'sunny'; }
+        var dRain = dy.precipitation_probability !== undefined ? Math.round(dy.precipitation_probability) : 0;
+        var skyCellHtml = '';
+        if (dRain > 0) {
+          skyCellHtml = '<div class="weather-daily-sky rain"><i class="mdi mdi-water"></i>' + dRain + '%</div>';
+        } else if (dy.cloud_coverage !== undefined) {
+          var sunP = Math.max(0, 100 - Math.round(dy.cloud_coverage));
+          skyCellHtml = sunP >= 65
+            ? '<div class="weather-daily-sky sun"><i class="mdi mdi-white-balance-sunny"></i>' + sunP + '%</div>'
+            : '<div class="weather-daily-sky"><i class="mdi mdi-cloud-outline"></i>' + Math.round(dy.cloud_coverage) + '%</div>';
+        } else {
+          skyCellHtml = '<div class="weather-daily-sky">0%</div>';
+        }
         var loVal = dy.templow !== undefined ? dy.templow : dy.temperature;
         var hiVal = dy.temperature;
         var leftPct = loVal !== undefined ? Math.round(((loVal - minAll) / span) * 100) : 0;
-        var widthPct = (loVal !== undefined && hiVal !== undefined) ? Math.max(10, Math.round(((hiVal - loVal) / span) * 100)) : 50;
+        var widthPct = (loVal !== undefined && hiVal !== undefined) ? Math.max(12, Math.round(((hiVal - loVal) / span) * 100)) : 50;
+
+        // Current temperature dot on the Today bar (matching the Home screen!)
+        var dotHtml = '';
+        if (dj === 0 && curNum !== null) {
+          var cPct = Math.max(leftPct, Math.min(leftPct + widthPct, Math.round(((curNum - minAll) / span) * 100)));
+          dotHtml = '<div class="weather-temp-dot" style="left:' + cPct + '%;" title="Current: ' + Math.round(curNum) + tempUnit + '"></div>';
+        }
+        var dWindStr = dy.wind_speed !== undefined ? (Math.round(dy.wind_speed) + ' ' + windUnit) : '';
         dailyHtml +=
-          '<div class="weather-daily-row">' +
-            '<div class="weather-daily-day">' + escapeHtml(dayLbl) + '</div>' +
-            '<div class="weather-daily-icon' + (dy.condition === 'sunny' ? ' sunny' : '') + '"><i class="mdi mdi-' + dMdi + '"></i></div>' +
-            '<div class="weather-daily-rain">' + escapeHtml(dRainStr) + '</div>' +
+          '<div class="weather-daily-row focusable' + (selectedWeatherDayIdx === dj ? ' active' : '') + '" data-focus-id="wday-' + dj + '" data-wday="' + dj + '">' +
+            '<div class="weather-daily-day">' + escapeHtml(dayLbl) + '<span class="weather-daily-date">' + escapeHtml(dateTag) + '</span></div>' +
+            '<div class="weather-daily-icon">' + buildWeatherIconSvg(dCond, 26) + '</div>' +
+            skyCellHtml +
             '<div class="weather-daily-lo">' + (loVal !== undefined ? Math.round(loVal) + '\u00B0' : '--') + '</div>' +
-            '<div class="weather-temp-track"><div class="weather-temp-fill" style="left:' + leftPct + '%;width:' + widthPct + '%;"></div></div>' +
+            '<div class="weather-temp-track"><div class="weather-temp-fill" style="left:' + leftPct + '%;width:' + widthPct + '%;"></div>' + dotHtml + '</div>' +
             '<div class="weather-daily-hi">' + (hiVal !== undefined ? Math.round(hiVal) + '\u00B0' : '--') + '</div>' +
+            '<div class="weather-daily-wind">' + escapeHtml(dWindStr) + '</div>' +
+          '</div>';
+      }
+
+      // Selected Day Detailed Breakdown Strip
+      var selDay = daily[selectedWeatherDayIdx];
+      if (selDay) {
+        var sDt = new Date(selDay.datetime);
+        var sTitle = selectedWeatherDayIdx === 0 ? 'Today\u2019s Breakdown' : ((!isNaN(sDt.getTime()) ? (dayNames[sDt.getDay()] + ', ' + shortMonths[sDt.getMonth()] + ' ' + sDt.getDate()) : 'Day Details') + ' Breakdown');
+        var sRain = selDay.precipitation_probability !== undefined ? (Math.round(selDay.precipitation_probability) + '%') : '0%';
+        if (selDay.precipitation && selDay.precipitation > 0) { sRain += ' (' + selDay.precipitation + ' ' + precipUnit + ')'; }
+        var sSky = selDay.cloud_coverage !== undefined ? ((100 - Math.round(selDay.cloud_coverage)) + '% Sun \u00B7 ' + Math.round(selDay.cloud_coverage) + '% Cloud') : formatWeatherCondLabel(selDay.condition);
+        var sWind = selDay.wind_speed !== undefined ? (Math.round(selDay.wind_speed) + ' ' + windUnit + (selDay.wind_gust_speed ? (' (gust ' + Math.round(selDay.wind_gust_speed) + ')') : '')) : '--';
+        var sHum = selDay.humidity !== undefined ? (Math.round(selDay.humidity) + '%' + (selDay.dew_point !== undefined ? (' \u00B7 Dew ' + Math.round(selDay.dew_point) + '\u00B0') : '')) : '--';
+        var sUv = selDay.uv_index !== undefined ? ('' + (Math.round(selDay.uv_index * 10) / 10)) : '--';
+        dailyHtml +=
+          '<div class="weather-day-detail">' +
+            '<div class="wdd-head"><span>' + escapeHtml(sTitle) + '</span><span>' + escapeHtml(formatWeatherCondLabel(selDay.condition)) + '</span></div>' +
+            '<div class="wdd-grid">' +
+              '<div class="wdd-item"><div class="wdd-k">Rain Chance</div><div class="wdd-v">' + escapeHtml(sRain) + '</div></div>' +
+              '<div class="wdd-item"><div class="wdd-k">Sun vs Cloud</div><div class="wdd-v">' + escapeHtml(sSky) + '</div></div>' +
+              '<div class="wdd-item"><div class="wdd-k">Wind</div><div class="wdd-v">' + escapeHtml(sWind) + '</div></div>' +
+              '<div class="wdd-item"><div class="wdd-k">Humidity / UV</div><div class="wdd-v">' + escapeHtml(sHum + (sUv !== '--' ? (' \u00B7 UV ' + sUv) : '')) + '</div></div>' +
+            '</div>' +
           '</div>';
       }
     } else {
       dailyHtml = '<div style="color:#94a3b8;font-size:17px;padding:18px 0;">' + (weatherForecastFetching ? 'Loading daily forecast...' : 'Daily forecast unavailable.') + '</div>';
     }
 
+    // Atmospheric Telemetry Tiles (Sun Path + Wind Compass + UV Scale + Humidity/Dew + Cloud Cover + Pressure + Visibility)
+    var windVal = attrs.wind_speed !== undefined ? (Math.round(attrs.wind_speed) + ' ' + windUnit + formatCompassBearing(attrs.wind_bearing)) : '--';
+    var windSub = attrs.wind_gust_speed !== undefined ? ('Gusts up to ' + Math.round(attrs.wind_gust_speed) + ' ' + windUnit) : 'Current surface wind';
+
+    var uvVal = findUvIndexValue(attrs, hourly);
+    var uvDisp = uvVal !== null ? ('' + (Math.round(uvVal * 10) / 10)) : '--';
+    var uvRating = uvVal === null ? 'Unavailable' : (uvVal < 3 ? 'Low' : (uvVal < 6 ? 'Moderate' : (uvVal < 8 ? 'High' : (uvVal < 11 ? 'Very High' : 'Extreme'))));
+    var uvPct = uvVal !== null ? Math.max(2, Math.min(98, Math.round((uvVal / 11) * 100))) : 0;
+    var peakUv = (daily.length > 0 && daily[0].uv_index !== undefined) ? (' \u00B7 Peak ' + (Math.round(daily[0].uv_index * 10) / 10)) : '';
+
+    var humVal = attrs.humidity !== undefined ? (Math.round(attrs.humidity) + '%') : '--';
+    var dewSub = attrs.dew_point !== undefined ? ('Dew point ' + Math.round(attrs.dew_point) + tempUnit) : 'Relative humidity';
+
+    var cloudNum = attrs.cloud_coverage !== undefined ? Math.round(attrs.cloud_coverage) : null;
+    var cloudVal = cloudNum !== null ? (cloudNum + '%') : '--';
+    var cloudSub = cloudNum !== null ? (cloudNum <= 15 ? 'Clear sky (' + (100 - cloudNum) + '% sunny)' : (cloudNum <= 55 ? 'Partly cloudy' : 'Mostly overcast')) : 'Sky coverage';
+
+    var pressVal = attrs.pressure !== undefined ? (attrs.pressure + ' ' + (attrs.pressure_unit || '')) : '--';
+    var visVal = attrs.visibility !== undefined ? ((Math.round(attrs.visibility * 10) / 10) + ' ' + (attrs.visibility_unit || 'mi')) : '--';
+
+    var atmoHtml =
+      buildSunArcSvg(sunSt, now) +
+      '<div class="weather-atmo-grid">' +
+        '<div class="weather-atmo-tile">' +
+          '<div class="weather-atmo-head">' +
+            '<div>' +
+              '<div class="weather-metric-label"><i class="mdi mdi-weather-windy"></i>Wind</div>' +
+              '<div class="weather-metric-val">' + escapeHtml(windVal) + '</div>' +
+              '<div class="weather-metric-sub">' + escapeHtml(windSub) + '</div>' +
+            '</div>' +
+            buildWindCompassSvg(attrs.wind_bearing) +
+          '</div>' +
+        '</div>' +
+        '<div class="weather-atmo-tile">' +
+          '<div class="weather-metric-label"><i class="mdi mdi-white-balance-sunny"></i>UV Index</div>' +
+          '<div class="weather-metric-val">' + escapeHtml(uvDisp) + ' <span style="font-size:15px;font-weight:600;color:#94a3b8;">' + escapeHtml(uvRating) + '</span></div>' +
+          '<div class="weather-uv-bar"><div class="weather-uv-marker" style="left:' + uvPct + '%;"></div></div>' +
+          '<div class="weather-metric-sub">' + escapeHtml(uvRating + peakUv) + '</div>' +
+        '</div>' +
+        '<div class="weather-atmo-tile">' +
+          '<div class="weather-metric-label"><i class="mdi mdi-water-percent"></i>Humidity</div>' +
+          '<div class="weather-metric-val">' + escapeHtml(humVal) + '</div>' +
+          '<div class="weather-metric-sub">' + escapeHtml(dewSub) + '</div>' +
+        '</div>' +
+        '<div class="weather-atmo-tile">' +
+          '<div class="weather-metric-label"><i class="mdi mdi-cloud-outline"></i>Cloud Cover</div>' +
+          '<div class="weather-metric-val">' + escapeHtml(cloudVal) + '</div>' +
+          '<div class="weather-metric-sub">' + escapeHtml(cloudSub) + '</div>' +
+        '</div>' +
+        '<div class="weather-atmo-tile">' +
+          '<div class="weather-metric-label"><i class="mdi mdi-gauge"></i>Pressure</div>' +
+          '<div class="weather-metric-val">' + escapeHtml(pressVal) + '</div>' +
+          '<div class="weather-metric-sub">Barometric</div>' +
+        '</div>' +
+        '<div class="weather-atmo-tile">' +
+          '<div class="weather-metric-label"><i class="mdi mdi-eye-outline"></i>Visibility</div>' +
+          '<div class="weather-metric-val">' + escapeHtml(visVal) + '</div>' +
+          '<div class="weather-metric-sub">Clear distance</div>' +
+        '</div>' +
+      '</div>';
+
     html +=
       '<div class="weather-lower-row">' +
-        '<div class="weather-panel">' +
-          '<div class="energy-panel-head"><div class="energy-panel-title">Next Hours</div></div>' +
-          hourlyHtml +
-        '</div>' +
-        '<div class="weather-panel">' +
-          '<div class="energy-panel-head"><div class="energy-panel-title">Extended Forecast</div></div>' +
+        '<div class="weather-panel weather-lower-left">' +
+          '<div class="weather-panel-head"><div class="energy-panel-title">' + Math.min(8, daily.length || 8) + '-Day Forecast</div><span style="font-size:13px;color:#94a3b8;">Select any day for details</span></div>' +
           dailyHtml +
+        '</div>' +
+        '<div class="weather-panel weather-lower-right">' +
+          '<div class="weather-panel-head"><div class="energy-panel-title">Sun &amp; Atmosphere</div></div>' +
+          atmoHtml +
         '</div>' +
       '</div>';
 
     bodyEl.innerHTML = html;
+
+    var rangeBtns = bodyEl.querySelectorAll('[data-wrange]');
+    for (var rb = 0; rb < rangeBtns.length; rb++) {
+      rangeBtns[rb].onclick = function () {
+        selectedWeatherRange = this.getAttribute('data-wrange');
+        renderCurrentTab(true);
+      };
+    }
+    var dayRows = bodyEl.querySelectorAll('[data-wday]');
+    for (var dr = 0; dr < dayRows.length; dr++) {
+      dayRows[dr].onclick = function () {
+        selectedWeatherDayIdx = parseInt(this.getAttribute('data-wday'), 10) || 0;
+        renderCurrentTab(true);
+      };
+    }
   }
 
   /* ==================== AMBIENT / WALL-DISPLAY MODE (FEATURE #5) ==================== */
