@@ -5107,20 +5107,40 @@ button, input {
 .cw-meta-row {
   display: -webkit-flex;
   display: flex;
-  -webkit-align-items: center;
-  align-items: center;
+  -webkit-align-items: baseline;
+  align-items: baseline;
   -webkit-justify-content: space-between;
   justify-content: space-between;
-  font-size: 18px;
+  margin-bottom: 4px;
+}
+
+.cw-temp-big {
+  font-size: 36px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1;
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.cw-temp-big .mdi {
+  font-size: 26px;
+  color: #38bdf8;
+  margin-right: 2px;
+}
+
+.cw-cond-lbl {
+  font-size: 20px;
   font-weight: 600;
-  color: #e2e8f0;
-  margin-bottom: 2px;
+  color: #bae6fd;
 }
 
 .cw-clock {
-  font-size: 56px;
+  font-size: 46px;
   font-weight: 300;
-  color: #ffffff;
+  color: #e2e8f0;
   line-height: 1.06;
   letter-spacing: 1px;
 }
@@ -5202,7 +5222,7 @@ button, input {
 }
 
 .cw-hour-v {
-  font-size: 17px;
+  font-size: 19px;
   font-weight: 700;
   color: #ffffff;
 }
@@ -5248,8 +5268,8 @@ button, input {
 }
 
 .cw-d-lo {
-  width: 46px;
-  font-size: 16px;
+  width: 50px;
+  font-size: 18px;
   font-weight: 600;
   color: #cbd5e1;
   text-align: right;
@@ -5288,8 +5308,8 @@ button, input {
 }
 
 .cw-d-hi {
-  width: 46px;
-  font-size: 16px;
+  width: 50px;
+  font-size: 18px;
   font-weight: 700;
   color: #ffffff;
   margin-left: 10px;

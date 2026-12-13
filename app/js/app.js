@@ -2544,7 +2544,7 @@
         '<div class="cw-top">' +
           '<div class="cw-big-icon">' + buildWeatherIconSvg(cond, 92) + '</div>' +
           '<div class="cw-top-right">' +
-            '<div class="cw-meta-row"><span><i class="mdi mdi-thermometer" style="color:#94a3b8;margin-right:3px;"></i>' + escapeHtml(curStr) + '</span><span>' + escapeHtml(condLbl) + '</span></div>' +
+            '<div class="cw-meta-row"><span class="cw-temp-big"><i class="mdi mdi-thermometer"></i>' + escapeHtml(curStr) + '</span><span class="cw-cond-lbl">' + escapeHtml(condLbl) + '</span></div>' +
             '<div id="cw-clock" class="cw-clock">' + escapeHtml(timeStr) + '</div>' +
             '<div class="cw-date"><i class="mdi mdi-calendar-blank"></i>' + escapeHtml(fullDateStr) + '</div>' +
           '</div>' +
