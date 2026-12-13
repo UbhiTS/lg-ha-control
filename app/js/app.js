@@ -1211,6 +1211,8 @@
       var isAuthOk = (demoMode || config.haToken || config.refreshToken);
       if (activeTab === 'home' && isAuthOk) {
         mainEl.className = 'main is-home-cockpit';
+      } else if (activeTab === 'weather' && isAuthOk) {
+        mainEl.className = 'main is-weather-cockpit';
       } else if (activeTab === 'rooms' && isAuthOk) {
         mainEl.className = 'main is-rooms-split';
       } else {
@@ -3628,11 +3630,11 @@
   function buildWeatherHourlyChartSvg(items, tempUnit) {
     if (!items || items.length < 2) { return ''; }
     var w = 1280;
-    var h = 112;
-    var padL = 34;
-    var padR = 34;
-    var padTop = 26;
-    var padBot = 24;
+    var h = 76;
+    var padL = 32;
+    var padR = 32;
+    var padTop = 21;
+    var padBot = 19;
     var plotW = w - padL - padR;
     var plotH = h - padTop - padBot;
 
@@ -3687,7 +3689,7 @@
 
     return (
       '<div class="weather-chart-wrap">' +
-        '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="112">' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="76">' +
           '<defs>' +
             '<linearGradient id="wTempFill" x1="0" y1="0" x2="0" y2="1">' +
               '<stop offset="0%" stop-color="#facc15" stop-opacity="0.26"/>' +
@@ -3725,8 +3727,8 @@
 
     var x0 = 36;
     var x1 = 364;
-    var horizonY = 78;
-    var peakY = 18;
+    var horizonY = 58;
+    var peakY = 12;
     var midX = (x0 + x1) / 2;
     // Quadratic Bezier: B(t) = (1-t)^2 P0 + 2(1-t)t P1 + t^2 P2 with ctrlY chosen so peak at t=0.5 hits peakY
     var ctrlY = 2 * peakY - horizonY;
@@ -3755,7 +3757,7 @@
           '<div class="weather-metric-label" style="margin-bottom:0;"><i class="mdi mdi-weather-sunset"></i>Sun Path</div>' +
           '<span style="font-size:13px;font-weight:600;color:#fde68a;">' + escapeHtml(statusStr) + '</span>' +
         '</div>' +
-        '<svg viewBox="0 0 400 96" width="100%" height="92">' +
+        '<svg viewBox="0 0 400 74" width="100%" height="70">' +
           '<defs>' +
             '<linearGradient id="sunArcGrad" x1="0" y1="0" x2="1" y2="0">' +
               '<stop offset="0%" stop-color="#fb923c"/>' +
@@ -3764,11 +3766,11 @@
             '</linearGradient>' +
           '</defs>' +
           '<line x1="14" y1="' + horizonY + '" x2="386" y2="' + horizonY + '" stroke="rgba(148,163,184,0.28)" stroke-width="1.5" stroke-dasharray="4 4"/>' +
-          '<path d="M ' + x0 + ' ' + horizonY + ' Q ' + midX + ' ' + ctrlY + ' ' + x1 + ' ' + horizonY + '" fill="none" stroke="url(#sunArcGrad)" stroke-width="3" opacity="' + (isDay ? '0.9' : '0.35') + '"/>' +
-          '<circle cx="' + x0 + '" cy="' + horizonY + '" r="3.5" fill="#fb923c"/>' +
-          '<circle cx="' + x1 + '" cy="' + horizonY + '" r="3.5" fill="#f97316"/>' +
+          '<path d="M ' + x0 + ' ' + horizonY + ' Q ' + midX + ' ' + ctrlY + ' ' + x1 + ' ' + horizonY + '" fill="none" stroke="url(#sunArcGrad)" stroke-width="2.8" opacity="' + (isDay ? '0.9' : '0.35') + '"/>' +
+          '<circle cx="' + x0 + '" cy="' + horizonY + '" r="3.2" fill="#fb923c"/>' +
+          '<circle cx="' + x1 + '" cy="' + horizonY + '" r="3.2" fill="#f97316"/>' +
           orbHtml +
-          '<text x="' + midX + '" y="92" text-anchor="middle" fill="#94a3b8" font-size="11.5" font-weight="600">' + escapeHtml(dayLenStr) + '</text>' +
+          '<text x="' + midX + '" y="71" text-anchor="middle" fill="#94a3b8" font-size="11.5" font-weight="600">' + escapeHtml(dayLenStr) + '</text>' +
         '</svg>' +
         '<div class="weather-sun-times">' +
           '<span>Sunrise <strong>' + escapeHtml(attrs.next_rising ? formatShortTime(attrs.next_rising) : '--') + '</strong></span>' +
@@ -3798,7 +3800,7 @@
       arrowHtml = '<polygon points="' + tipX.toFixed(1) + ',' + tipY.toFixed(1) + ' ' + leftX.toFixed(1) + ',' + leftY.toFixed(1) + ' ' + tailX.toFixed(1) + ',' + tailY.toFixed(1) + ' ' + rightX.toFixed(1) + ',' + rightY.toFixed(1) + '" fill="#38bdf8"/>';
     }
     return (
-      '<svg viewBox="0 0 52 52" width="46" height="46">' +
+      '<svg viewBox="0 0 52 52" width="42" height="42">' +
         '<circle cx="26" cy="26" r="22" fill="rgba(15,23,42,0.7)" stroke="rgba(148,163,184,0.28)" stroke-width="1.8"/>' +
         '<text x="26" y="10" text-anchor="middle" fill="#94a3b8" font-size="8" font-weight="700">N</text>' +
         '<text x="44" y="29" text-anchor="middle" fill="#64748b" font-size="7.5" font-weight="700">E</text>' +
@@ -3934,7 +3936,7 @@
             '<div class="wtom-cond-pill">' + escapeHtml(formatWeatherCondLabel(tmCond)) + '</div>' +
           '</div>' +
           '<div class="wtom-mid">' +
-            '<div class="wtom-svg">' + buildWeatherIconSvg(tmCond, 62) + '</div>' +
+            '<div class="wtom-svg">' + buildWeatherIconSvg(tmCond, 50) + '</div>' +
             '<div>' +
               '<div class="wtom-temps">' + (tm.temperature !== undefined ? Math.round(tm.temperature) + '\u00B0' : '--') + '<span>/ ' + (tm.templow !== undefined ? Math.round(tm.templow) + '\u00B0' : '--') + '</span></div>' +
               '<div class="wtom-sub">' + escapeHtml(tmRain >= 30 ? ('Rain likely (' + tmRain + '%)') : (tmSunPct !== null ? (tmSunPct + '% sunny \u00B7 ' + tmRain + '% rain chance') : (tmRain + '% rain chance'))) + '</div>' +
@@ -3960,7 +3962,7 @@
         '<div class="weather-hero-card' + heroTint + '">' +
           '<div class="weather-hero-main">' +
             '<div class="weather-hero-left">' +
-              '<div class="weather-hero-svg">' + buildWeatherIconSvg(cond, 92) + '</div>' +
+              '<div class="weather-hero-svg">' + buildWeatherIconSvg(cond, 74) + '</div>' +
               '<div>' +
                 '<div class="weather-hero-temp">' + escapeHtml(curTemp) + '</div>' +
                 '<div class="weather-hero-cond">' + escapeHtml(condLabel) + '</div>' +
@@ -4040,7 +4042,7 @@
         hourlyBodyHtml +=
           '<div class="weather-hour-card' + (hRainPct >= 30 ? ' is-rain' : '') + '">' +
             '<div class="weather-hour-time">' + escapeHtml(formatHourLabel(hr.datetime)) + hDayTag + '</div>' +
-            '<div class="weather-hour-icon">' + buildWeatherIconSvg(hCond, 34) + '</div>' +
+            '<div class="weather-hour-icon">' + buildWeatherIconSvg(hCond, 26) + '</div>' +
             '<div class="weather-hour-temp">' + (hr.temperature !== undefined ? Math.round(hr.temperature) + '\u00B0' : '--') + '</div>' +
             hMetaHtml +
           '</div>';
