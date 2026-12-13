@@ -8,6 +8,18 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+  <!-- Clean Boot Loading Splash (prevents empty/unpopulated card flash on TV startup) -->
+  <div id="boot-splash" class="boot-splash">
+    <div class="boot-splash-card">
+      <div class="boot-splash-logo">
+        <img src="sidebar-logo.png" width="84" height="84" alt="Home Assistant">
+      </div>
+      <div class="boot-splash-title">Home Assistant</div>
+      <div class="boot-splash-spinner"></div>
+      <div id="boot-splash-status" class="boot-splash-status">Connecting to Home Assistant...</div>
+    </div>
+  </div>
+
   <div id="app" class="app-shell">
     <!-- Left Floating Glass Navigation Sidebar -->
     <aside id="sidebar" class="sidebar">

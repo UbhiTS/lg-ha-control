@@ -5663,3 +5663,96 @@ button, input {
 .home-quiet-links .home-scene-pill .mdi {
   color: #38bdf8;
 }
+
+/* ==================== CLEAN BOOT SPLASH OVERLAY (v2.2.1) ==================== */
+.boot-splash {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9500;
+  background: -webkit-radial-gradient(50% 42%, circle, #111d36 0%, #070d1b 65%, #040710 100%);
+  background: radial-gradient(circle at 50% 42%, #111d36 0%, #070d1b 65%, #040710 100%);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  opacity: 1;
+  -webkit-transition: opacity 0.28s ease;
+  transition: opacity 0.28s ease;
+}
+
+.boot-splash.is-fading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.boot-splash.hidden {
+  display: none;
+}
+
+.boot-splash-card {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-align-items: center;
+  align-items: center;
+  text-align: center;
+}
+
+.boot-splash-logo {
+  width: 118px;
+  height: 118px;
+  border-radius: 32px;
+  background: -webkit-linear-gradient(145deg, rgba(24, 188, 242, 0.20) 0%, rgba(14, 24, 46, 0.90) 100%);
+  background: linear-gradient(145deg, rgba(24, 188, 242, 0.20) 0%, rgba(14, 24, 46, 0.90) 100%);
+  border: 2px solid rgba(56, 189, 248, 0.35);
+  box-shadow: 0 20px 60px rgba(24, 188, 242, 0.25);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  margin-bottom: 24px;
+}
+
+.boot-splash-title {
+  font-size: 36px;
+  font-weight: 700;
+  color: #f8fafc;
+  letter-spacing: 0.4px;
+  margin-bottom: 26px;
+}
+
+.boot-splash-spinner {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 4px solid rgba(56, 189, 248, 0.18);
+  border-top-color: #38bdf8;
+  -webkit-animation: haBootSpin 0.85s linear infinite;
+  animation: haBootSpin 0.85s linear infinite;
+  margin-bottom: 18px;
+}
+
+@-webkit-keyframes haBootSpin {
+  0% { -webkit-transform: rotate(0deg); }
+  100% { -webkit-transform: rotate(360deg); }
+}
+
+@keyframes haBootSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.boot-splash-status {
+  font-size: 19px;
+  font-weight: 500;
+  color: #94a3b8;
+  letter-spacing: 0.2px;
+}

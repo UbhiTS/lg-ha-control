@@ -93,6 +93,33 @@
   var renderThrottleTimer = null;
   var pendingContentRender = false;
   var pendingBadgeUpdate = false;
+  var initialBootDone = false;
+  var bootFallbackTimer = null;
+
+  function setBootStatus(msg) {
+    var el = document.getElementById('boot-splash-status');
+    if (el) { el.textContent = msg; }
+  }
+
+  function dismissBootSplash(immediate) {
+    if (bootFallbackTimer) {
+      clearTimeout(bootFallbackTimer);
+      bootFallbackTimer = null;
+    }
+    initialBootDone = true;
+    var el = document.getElementById('boot-splash');
+    if (!el || el.className.indexOf('hidden') !== -1) { return; }
+    if (immediate) {
+      el.className = 'boot-splash hidden';
+      return;
+    }
+    if (el.className.indexOf('is-fading') === -1) {
+      el.className = 'boot-splash is-fading';
+      setTimeout(function () {
+        if (el) { el.className = 'boot-splash hidden'; }
+      }, 300);
+    }
+  }
 
   function loadConfig() {
     var def = global.HA_DEFAULT_CONFIG || {};
@@ -1159,7 +1186,7 @@
       if (doBadges) { updateSidebarBadges(); }
       if (ambientActive) { renderAmbientMode(); }
       if (activeModalEntityId) { renderDetailModal(); }
-      if (doContent && activeCameraIndex === -1 && !reorderMode && !document.hidden) {
+      if (doContent && initialBootDone && activeCameraIndex === -1 && !reorderMode && !document.hidden) {
         var activeTag = document.activeElement ? document.activeElement.tagName : '';
         if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
           renderCurrentTab(true);
@@ -1982,11 +2009,20 @@
   }
 
   /* ==================== HOME COCKPIT DASHBOARD (v2.0.0) ==================== */
-  function ensure24hSparklineStats(cfg) {
-    if (!client || !client.connected || typeof client.get24hStats !== 'function') { return; }
+  function ensure24hSparklineStats(cfg, onDone) {
+    if (!client || !client.connected || typeof client.get24hStats !== 'function') {
+      if (onDone) { onDone(); }
+      return;
+    }
     var now = new Date().getTime();
-    if (stats24hFetchedAt && (now - stats24hFetchedAt) < 300000) { return; }
-    if (stats24hFetching) { return; }
+    if (stats24hFetchedAt && (now - stats24hFetchedAt) < 300000) {
+      if (onDone) { onDone(); }
+      return;
+    }
+    if (stats24hFetching) {
+      if (onDone) { onDone(); }
+      return;
+    }
 
     var ids = [];
     if (cfg.loadPowerId) { ids.push(cfg.loadPowerId); }
@@ -1995,7 +2031,10 @@
     for (var cs in climateSensorSet) {
       if (climateSensorSet.hasOwnProperty(cs)) { ids.push(cs); break; }
     }
-    if (ids.length === 0) { return; }
+    if (ids.length === 0) {
+      if (onDone) { onDone(); }
+      return;
+    }
 
     stats24hFetching = true;
     client.get24hStats(ids, function (err, res) {
@@ -2003,20 +2042,28 @@
       if (!err && res) {
         stats24hCache = res;
         stats24hFetchedAt = new Date().getTime();
-        if (activeTab === 'home') { renderCurrentTab(true); }
+        if (initialBootDone && activeTab === 'home') { renderCurrentTab(true); }
       }
+      if (onDone) { onDone(); }
     });
   }
 
-  function ensureCalendarMonthEvents() {
-    if (!client || !client.connected || typeof client.getCalendarEvents !== 'function') { return; }
+  function ensureCalendarMonthEvents(onDone) {
+    if (!client || !client.connected || typeof client.getCalendarEvents !== 'function') {
+      if (onDone) { onDone(); }
+      return;
+    }
     var now = new Date();
     var mKey = now.getFullYear() + '-' + now.getMonth();
     var nowMs = now.getTime();
     if (calendarMonthCache.monthKey === mKey && calendarMonthCache.fetchedAt && (nowMs - calendarMonthCache.fetchedAt) < 900000) {
+      if (onDone) { onDone(); }
       return;
     }
-    if (calendarFetching) { return; }
+    if (calendarFetching) {
+      if (onDone) { onDone(); }
+      return;
+    }
 
     var calIds = [];
     for (var id in client.states) {
@@ -2024,7 +2071,10 @@
         calIds.push(id);
       }
     }
-    if (calIds.length === 0) { return; }
+    if (calIds.length === 0) {
+      if (onDone) { onDone(); }
+      return;
+    }
 
     var start = new Date(now.getFullYear(), now.getMonth(), 1);
     start.setDate(start.getDate() - 7);
@@ -2067,8 +2117,9 @@
           if (!seen[uk]) { seen[uk] = true; dedup.push(upcoming[u]); }
         }
         calendarMonthCache = { monthKey: mKey, byDate: byDate, upcoming: dedup, fetchedAt: new Date().getTime() };
-        if (activeTab === 'home') { renderCurrentTab(true); }
+        if (initialBootDone && activeTab === 'home') { renderCurrentTab(true); }
       }
+      if (onDone) { onDone(); }
     });
   }
 
@@ -3512,13 +3563,20 @@
     return ' ' + dirs[Math.round(((parseFloat(deg) % 360) / 45)) % 8];
   }
 
-  function ensureWeatherForecast(entityId, force) {
-    if (!entityId || !client || !client.connected || typeof client.getWeatherForecasts !== 'function') { return; }
-    var now = new Date().getTime();
-    if (!force && weatherForecastCache.entityId === entityId && weatherForecastCache.fetchedAt && (now - weatherForecastCache.fetchedAt) < 900000) {
+  function ensureWeatherForecast(entityId, force, onDone) {
+    if (!entityId || !client || !client.connected || typeof client.getWeatherForecasts !== 'function') {
+      if (onDone) { onDone(); }
       return;
     }
-    if (weatherForecastFetching) { return; }
+    var now = new Date().getTime();
+    if (!force && weatherForecastCache.entityId === entityId && weatherForecastCache.fetchedAt && (now - weatherForecastCache.fetchedAt) < 900000) {
+      if (onDone) { onDone(); }
+      return;
+    }
+    if (weatherForecastFetching) {
+      if (onDone) { onDone(); }
+      return;
+    }
     weatherForecastFetching = true;
     client.getWeatherForecasts(entityId, function (err, data) {
       weatherForecastFetching = false;
@@ -3529,9 +3587,10 @@
           hourly: data.hourly || [],
           fetchedAt: new Date().getTime()
         };
-        if (activeTab === 'weather' || activeTab === 'home') { renderCurrentTab(true); }
+        if (initialBootDone && (activeTab === 'weather' || activeTab === 'home')) { renderCurrentTab(true); }
         if (ambientActive) { renderAmbientMode(); }
       }
+      if (onDone) { onDone(); }
     });
   }
 
@@ -4273,15 +4332,27 @@
     };
   }
 
-  function ensureEnergyDayStats(force) {
-    if (!client || !client.connected || typeof client.getEnergyDayStats !== 'function') { return; }
+  function ensureEnergyDayStats(force, onDone) {
+    if (!client || !client.connected || typeof client.getEnergyDayStats !== 'function') {
+      if (onDone) { onDone(); }
+      return;
+    }
     var now = new Date().getTime();
-    if (!force && energyStatsFetchedAt && (now - energyStatsFetchedAt) < 60000) { return; }
-    if (energyStatsFetching) { return; }
+    if (!force && energyStatsFetchedAt && (now - energyStatsFetchedAt) < 60000) {
+      if (onDone) { onDone(); }
+      return;
+    }
+    if (energyStatsFetching) {
+      if (onDone) { onDone(); }
+      return;
+    }
 
     var cfg = discoverEnergyConfig();
     var allStatIds = [].concat(cfg.solarStats, cfg.gridInStats, cfg.gridOutStats, cfg.batInStats, cfg.batOutStats, cfg.waterStats, cfg.gasStats);
-    if (allStatIds.length === 0) { return; }
+    if (allStatIds.length === 0) {
+      if (onDone) { onDone(); }
+      return;
+    }
 
     energyStatsFetching = true;
     client.getEnergyDayStats(allStatIds, function (err, res) {
@@ -4289,10 +4360,11 @@
       if (!err && res) {
         energyDayStatsCache = res;
         energyStatsFetchedAt = new Date().getTime();
-        if (activeTab === 'energy' || activeTab === 'home') {
+        if (initialBootDone && (activeTab === 'energy' || activeTab === 'home')) {
           renderCurrentTab(true);
         }
       }
+      if (onDone) { onDone(); }
     });
   }
 
@@ -6944,6 +7016,45 @@
   }
 
   /* ==================== HA CLIENT BOOTSTRAP ==================== */
+  function preloadHomeAndReveal() {
+    if (initialBootDone || activeTab !== 'home') {
+      updateSidebarBadges();
+      renderCurrentTab(true);
+      dismissBootSplash(false);
+      return;
+    }
+
+    setBootStatus('Loading live dashboard...');
+    // Populate climateSensorSet & energy config before parallel stats fetch
+    getRoomClimateSummaries();
+    var eSnap = getEnergySnapshot();
+    var w = getPrimaryWeatherEntity();
+
+    var revealed = false;
+    var remaining = 4;
+    var maxTimer = setTimeout(finishReveal, 2200);
+
+    function finishReveal() {
+      if (revealed) { return; }
+      revealed = true;
+      clearTimeout(maxTimer);
+      updateSidebarBadges();
+      renderCurrentTab(false);
+      TVNav.focusById('nav-' + activeTab);
+      dismissBootSplash(false);
+    }
+
+    function tick() {
+      remaining--;
+      if (remaining <= 0) { finishReveal(); }
+    }
+
+    ensureEnergyDayStats(false, tick);
+    ensure24hSparklineStats(eSnap.cfg, tick);
+    if (w) { ensureWeatherForecast(w.entity_id, false, tick); } else { tick(); }
+    ensureCalendarMonthEvents(tick);
+  }
+
   function startClient() {
     if (client) { client.disconnect(); }
     var ClientCtor = (demoMode && global.DemoHAClient) ? global.DemoHAClient : HAClient;
@@ -6958,10 +7069,25 @@
         config.tokenExpiresAt = newExpiresAt;
         saveConfig(config);
       },
-      onStatus: function (state, text) { setConnStatus(state, text); },
+      onStatus: function (state, text) {
+        setConnStatus(state, text);
+        if (!initialBootDone) {
+          if (state === 'error' || state === 'auth_error') {
+            renderCurrentTab(false);
+            TVNav.focusById('nav-' + activeTab);
+            dismissBootSplash(false);
+          } else if (text) {
+            setBootStatus(text);
+          }
+        }
+      },
       onReady: function () {
-        updateSidebarBadges();
-        renderCurrentTab(true);
+        if (!initialBootDone) {
+          preloadHomeAndReveal();
+        } else {
+          updateSidebarBadges();
+          renderCurrentTab(true);
+        }
       },
       onStateChanged: function (entityId, newState, oldState) {
         handleEntityStateChange(entityId, newState, oldState);
@@ -6972,7 +7098,7 @@
         if (isNew && notificationsList.length > 0) {
           showToast('Notification: ' + (notificationsList[0].title || notificationsList[0].message), 5000);
         }
-        if (activeTab === 'notifications' || activeTab === 'home') {
+        if (initialBootDone && (activeTab === 'notifications' || activeTab === 'home')) {
           renderCurrentTab(true);
         }
       },
@@ -7306,10 +7432,22 @@
     if (!config.haToken && !config.refreshToken) {
       activeTab = 'settings';
       showConnectWizard = true;
+      updateNavActiveClass();
+      renderCurrentTab(false);
+      TVNav.focusById('nav-' + activeTab);
+      dismissBootSplash(true);
+    } else {
+      updateNavActiveClass();
+      // Safety net: always reveal UI if HA server is unreachable during boot
+      bootFallbackTimer = setTimeout(function () {
+        if (!initialBootDone) {
+          updateSidebarBadges();
+          renderCurrentTab(false);
+          TVNav.focusById('nav-' + activeTab);
+          dismissBootSplash(false);
+        }
+      }, 6500);
     }
-    updateNavActiveClass();
-    renderCurrentTab(false);
-    TVNav.focusById('nav-' + activeTab);
 
     startClient();
   }
