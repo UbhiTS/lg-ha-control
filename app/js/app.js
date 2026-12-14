@@ -5175,11 +5175,6 @@
     }
     dotsHtml += '</div>';
 
-    var rotSec = config.ambientSlideSec || 0;
-    var hintTxt = slides.length > 1
-      ? ('\u25C0 \u25B6 Switch view' + (rotSec > 0 ? (' \u00B7 Auto-rotates every ' + rotSec + 's') : '') + ' \u00B7 Press any other key to exit')
-      : 'Press any remote button or click anywhere to return';
-
     stage.innerHTML =
       '<div class="ambient-top">' +
         '<div class="ambient-brand">' +
@@ -5194,7 +5189,6 @@
       bodyHtml +
       '<div class="ambient-footer">' +
         dotsHtml +
-        '<div class="ambient-hint">' + escapeHtml(hintTxt) + '</div>' +
       '</div>';
 
     var dotEls = stage.querySelectorAll('.ambient-dot');
