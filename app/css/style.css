@@ -7438,9 +7438,9 @@ body.is-grab-scrolling * {
   justify-content: space-between;
 }
 
-.amb-astro-half .weather-moon-card {
+.amb-astro-half .weather-moon-card.is-amb-moon {
   margin: 0;
-  padding: 12px 12px;
+  padding: 12px 16px;
   -webkit-flex: 1;
   flex: 1;
   height: auto;
@@ -7450,40 +7450,81 @@ body.is-grab-scrolling * {
   flex-direction: row;
   -webkit-align-items: center;
   align-items: center;
+}
+
+.amb-moon-disc {
+  width: 96px;
+  height: 96px;
+  margin-right: 14px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+}
+
+.amb-moon-body {
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
   -webkit-justify-content: space-between;
   justify-content: space-between;
 }
 
-.amb-astro-half .wmoon-svg {
-  width: 54px;
-  height: 54px;
-  margin-right: 8px;
+.amb-moon-top {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
 }
 
-.amb-astro-half .wmoon-svg svg {
-  width: 54px;
-  height: 54px;
+.amb-moon-mid {
+  margin: 4px 0;
 }
 
-.amb-astro-half .wmoon-phase {
-  font-size: 16px;
+.amb-astro-half .is-amb-moon .wmoon-phase {
+  font-size: 21px;
+  line-height: 1.15;
   white-space: nowrap;
 }
 
-.amb-astro-half .wmoon-sub {
+.amb-astro-half .is-amb-moon .wmoon-sub {
+  font-size: 12.5px;
+  margin-top: 3px;
+  white-space: nowrap;
+}
+
+.amb-astro-half .is-amb-moon .wmoon-full-pill {
+  padding: 4px 10px;
   font-size: 11px;
   white-space: nowrap;
 }
 
-.amb-astro-half .wmoon-full-pill {
-  padding: 4px 9px;
-  font-size: 11px;
+.amb-moon-foot {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #94a3b8;
   white-space: nowrap;
 }
 
-.amb-astro-half .wmoon-next-meta {
-  font-size: 11px;
-  white-space: nowrap;
+.amb-moon-foot strong {
+  color: #f8fafc;
+  font-weight: 700;
 }
 
 .amb-daily-list {

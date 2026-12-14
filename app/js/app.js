@@ -4570,91 +4570,43 @@
       '</svg>';
 
     if (twinMode) {
-      var shortFullDate = shortMonths[fullDate.getMonth()] + ' ' + fullDate.getDate();
-      var todayShort = shortMonths[now.getMonth()] + ' ' + now.getDate();
-
-      // Exact matching quadratic Bezier arc geometry as Sun Path (400 x 74)
-      var ax0 = 36;
-      var ax1 = 364;
-      var baseY = 58;
-      var peakY = 12;
-      var midX = (ax0 + ax1) / 2;
-      var ctrlY = 2 * peakY - baseY;
-
-      var bezPt = function (t) {
-        var mt = 1 - t;
-        return {
-          x: mt * mt * ax0 + 2 * mt * t * midX + t * t * ax1,
-          y: mt * mt * baseY + 2 * mt * t * ctrlY + t * t * baseY
-        };
-      };
-
-      // Draw crisp miniature phase icon at (px, py) for a given lunar fraction f (0..1)
-      var miniMoon = function (px, py, mr, f, highlight) {
-        var out = '';
-        if (highlight) {
-          out += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + (mr + 5.5) + '" fill="rgba(254,240,138,0.22)"/>';
-        }
-        out += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + mr + '" fill="#0f172a" stroke="' + (highlight ? '#ffffff' : 'rgba(165,180,252,0.55)') + '" stroke-width="' + (highlight ? '2' : '1.2') + '"/>';
-        var il = (1 - Math.cos(2 * Math.PI * f)) / 2;
-        if (il >= 0.96) {
-          out += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + (mr - 0.6).toFixed(1) + '" fill="#fef08a"/>';
-        } else if (il > 0.04) {
-          var mrx = Math.max(0.4, Math.abs(Math.cos(2 * Math.PI * f)) * (mr - 0.6));
-          var wax = f < 0.5;
-          var oSw = wax ? 1 : 0;
-          var iSw = wax ? (f < 0.25 ? 0 : 1) : (f < 0.75 ? 0 : 1);
-          var ty = py - (mr - 0.6);
-          var by = py + (mr - 0.6);
-          var md = 'M ' + px.toFixed(1) + ' ' + ty.toFixed(1) +
-            ' A ' + (mr - 0.6).toFixed(1) + ' ' + (mr - 0.6).toFixed(1) + ' 0 0 ' + oSw + ' ' + px.toFixed(1) + ' ' + by.toFixed(1) +
-            ' A ' + mrx.toFixed(1) + ' ' + (mr - 0.6).toFixed(1) + ' 0 0 ' + iSw + ' ' + px.toFixed(1) + ' ' + ty.toFixed(1) + ' Z';
-          out += '<path d="' + md + '" fill="' + (highlight ? '#fef08a' : '#cbd5e1') + '"/>';
-        }
-        return out;
-      };
-
-      // 5 milestone moon phases along the arc: New (0), 1st Qtr (0.25), Full (0.5), Last Qtr (0.75), New (1.0)
-      var milestones = [0, 0.25, 0.5, 0.75, 1.0];
-      var msHtml = '';
-      for (var mi = 0; mi < milestones.length; mi++) {
-        var mf = milestones[mi];
-        var mp = bezPt(mf);
-        msHtml += miniMoon(mp.x, mp.y, mf === 0.5 ? 6.2 : 4.8, mf, false);
-      }
-
-      // Current date position along the 29.5-day lunar cycle arc
-      var curPt = bezPt(frac);
-      var curOrbHtml = miniMoon(curPt.x, curPt.y, 7.2, frac, true);
-      var curDateSub = todayShort + ' \u00B7 ' + phaseName + ' (Day ' + Math.max(1, Math.round(age)) + '/29)';
-
-      var moonArcSvg =
-        '<svg viewBox="0 0 400 74" width="100%" height="84">' +
+      var bigMoonSvg =
+        '<svg viewBox="0 0 68 68" width="96" height="96">' +
           '<defs>' +
-            '<linearGradient id="moonArcGrad" x1="0" y1="0" x2="1" y2="0">' +
-              '<stop offset="0%" stop-color="#6366f1"/>' +
-              '<stop offset="50%" stop-color="#fef08a"/>' +
-              '<stop offset="100%" stop-color="#6366f1"/>' +
-            '</linearGradient>' +
+            '<radialGradient id="moonLitGradAmb" cx="42%" cy="38%" r="65%">' +
+              '<stop offset="0%" stop-color="#fef9c3"/>' +
+              '<stop offset="65%" stop-color="#e2e8f0"/>' +
+              '<stop offset="100%" stop-color="#cbd5e1"/>' +
+            '</radialGradient>' +
           '</defs>' +
-          '<line x1="14" y1="' + baseY + '" x2="386" y2="' + baseY + '" stroke="rgba(148,163,184,0.28)" stroke-width="1.5" stroke-dasharray="4 4"/>' +
-          '<path d="M ' + ax0 + ' ' + baseY + ' Q ' + midX + ' ' + ctrlY + ' ' + ax1 + ' ' + baseY + '" fill="none" stroke="url(#moonArcGrad)" stroke-width="2.8" opacity="0.88"/>' +
-          msHtml +
-          curOrbHtml +
-          '<text x="' + midX + '" y="71" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-weight="600">' + escapeHtml(curDateSub) + '</text>' +
+          '<circle cx="9" cy="13" r="1.2" fill="#bae6fd" opacity="0.72"/>' +
+          '<circle cx="59" cy="11" r="1.4" fill="#fef08a" opacity="0.78"/>' +
+          '<circle cx="61" cy="55" r="1.1" fill="#bae6fd" opacity="0.58"/>' +
+          '<circle cx="12" cy="56" r="1.0" fill="#fef08a" opacity="0.50"/>' +
+          '<circle cx="' + cx + '" cy="' + cy + '" r="' + (r + 6) + '" fill="rgba(254,240,138,0.11)"/>' +
+          '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="#0f172a" stroke="rgba(148,163,184,0.40)" stroke-width="1.5"/>' +
+          litHtml.replace('url(#moonLitGrad)', 'url(#moonLitGradAmb)') +
+          '<circle cx="27" cy="27" r="3.5" fill="rgba(15,23,42,0.13)"/>' +
+          '<circle cx="40" cy="39" r="4.5" fill="rgba(15,23,42,0.11)"/>' +
+          '<circle cx="38" cy="24" r="2.3" fill="rgba(15,23,42,0.13)"/>' +
         '</svg>';
 
       return (
-        '<div class="weather-sun-top-card is-moon-twin">' +
-          '<div class="wsun-top-head">' +
-            '<div class="wsun-top-kicker is-moon"><i class="mdi mdi-moon-waning-crescent"></i>Moon Phase</div>' +
-            '<div class="wsun-status-pill is-moon">Full Moon \u00B7 ' + escapeHtml(fullCountdown) + '</div>' +
-          '</div>' +
-          moonArcSvg +
-          '<div class="weather-sun-times">' +
-            '<span>Lit <strong>' + illum + '%</strong></span>' +
-            '<span>Next Full <strong>' + escapeHtml(shortFullDate) + '</strong></span>' +
-            '<span>New Moon <strong>' + escapeHtml(newDateStr) + '</strong></span>' +
+        '<div class="weather-moon-card is-amb-moon">' +
+          '<div class="amb-moon-disc">' + bigMoonSvg + '</div>' +
+          '<div class="amb-moon-body">' +
+            '<div class="amb-moon-top">' +
+              '<div class="weather-metric-label" style="margin:0;"><i class="mdi mdi-moon-waning-crescent" style="color:#fef08a;"></i>Moon Phase</div>' +
+              '<div class="wmoon-full-pill"><i class="mdi mdi-moon-full"></i>Full Moon \u00B7 ' + escapeHtml(fullCountdown) + '</div>' +
+            '</div>' +
+            '<div class="amb-moon-mid">' +
+              '<div class="wmoon-phase">' + escapeHtml(phaseName) + '</div>' +
+              '<div class="wmoon-sub">' + illum + '% illuminated \u00B7 Day ' + Math.max(1, Math.round(age)) + ' of 29</div>' +
+            '</div>' +
+            '<div class="amb-moon-foot">' +
+              '<span>Next Full: <strong>' + escapeHtml(fullDateStr) + '</strong></span>' +
+              '<span>New Moon: <strong>' + escapeHtml(newDateStr) + '</strong></span>' +
+            '</div>' +
           '</div>' +
         '</div>'
       );
@@ -5405,7 +5357,7 @@
         '<div class="ambient-col-stack">' +
           '<div class="ambient-panel amb-astro-pair">' +
             '<div class="amb-astro-half">' + buildSunArcSvg(sunSt, now) + '</div>' +
-            '<div class="amb-astro-half">' + buildMoonPhaseCardHtml(now) + '</div>' +
+            '<div class="amb-astro-half">' + buildMoonPhaseCardHtml(now, true) + '</div>' +
           '</div>' +
           '<div class="ambient-panel amb-outlook-compact">' +
             '<div class="amb-sub-title" style="margin:0 0 6px 0;">' + dLim + '-Day Outlook</div>' +
