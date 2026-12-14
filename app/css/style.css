@@ -7044,9 +7044,9 @@ body.is-grab-scrolling * {
 
 .amb-vbars-wrap {
   width: 100%;
-  height: 232px;
+  height: 244px;
   margin-top: 12px;
-  padding: 14px 28px 0 28px;
+  padding: 14px 12px 0 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   display: -webkit-flex;
   display: flex;
@@ -7062,17 +7062,17 @@ body.is-grab-scrolling * {
 }
 
 .amb-vbars-wrap .ce-vbar-col {
-  margin: 0 10px;
+  margin: 0 12px;
 }
 
 .amb-vbars-wrap .ce-vbar-val {
-  font-size: 16px;
+  font-size: 17px;
   margin-bottom: 8px;
 }
 
 .amb-vbars-wrap .ce-vbar-track {
-  max-width: 96px;
-  border-radius: 14px;
+  max-width: 144px;
+  border-radius: 15px;
   padding-top: 12px;
 }
 
@@ -7081,11 +7081,11 @@ body.is-grab-scrolling * {
 }
 
 .amb-vbars-wrap .ce-vbar-icon {
-  font-size: 24px;
+  font-size: 26px;
 }
 
 .amb-vbars-wrap .ce-vbar-lbl {
-  font-size: 14px;
+  font-size: 15px;
 }
 
 .amb-gauge-box {
