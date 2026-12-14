@@ -82,7 +82,7 @@
   var energyFlowMode = 'live'; // 'live' | 'today'
   var climateSensorSet = {};
   var peopleSensorSet = {};
-  var weatherForecastCache = { entityId: null, daily: [], hourly: [], fetchedAt: 0 };
+  var weatherForecastCache = { entityId: null, daily: [], hourly: [], todayHistory: [], fetchedAt: 0 };
   var weatherForecastFetching = false;
   var selectedWeatherRange = '12h'; // '12h' | '24h' | 'tomorrow' | '48h'
   var selectedWeatherDayIdx = 0;
@@ -4204,6 +4204,7 @@
           entityId: entityId,
           daily: data.daily || [],
           hourly: data.hourly || [],
+          todayHistory: data.todayHistory || [],
           fetchedAt: new Date().getTime()
         };
         if (initialBootDone && (activeTab === 'weather' || activeTab === 'home')) { renderCurrentTab(true); }
@@ -4250,7 +4251,7 @@
     var h = opts.height || (isAmb ? 235 : 84);
     var padL = isAmb ? 44 : 44;
     var padR = isAmb ? 50 : 46;
-    var padTop = isAmb ? 34 : 22;
+    var padTop = isAmb ? (opts.nowMs ? 44 : 34) : 22;
     var padBot = isAmb ? 28 : 19;
     var plotW = w - padL - padR;
     var plotH = h - padTop - padBot;
@@ -4264,15 +4265,53 @@
         if (t > maxT) { maxT = t; }
       }
     }
+    if (opts.nowTemp !== undefined && opts.nowTemp !== null && !isNaN(opts.nowTemp)) {
+      if (opts.nowTemp < minT) { minT = opts.nowTemp; }
+      if (opts.nowTemp > maxT) { maxT = opts.nowTemp; }
+    }
     if (minT === 999) { return ''; }
     var span = Math.max(4, maxT - minT);
     var stepX = plotW / (items.length - 1);
+
+    // Optional live "Now" vertical pointer position across the plotted timestamps
+    var nowX = null;
+    var nowY = null;
+    var nowDispTemp = null;
+    if (opts.nowMs && items.length >= 2) {
+      var firstMs = new Date(items[0].datetime).getTime();
+      var lastMs = new Date(items[items.length - 1].datetime).getTime();
+      if (!isNaN(firstMs) && !isNaN(lastMs) && lastMs > firstMs && opts.nowMs >= firstMs - 1800000 && opts.nowMs <= lastMs + 3600000) {
+        var clampedMs = Math.max(firstMs, Math.min(lastMs, opts.nowMs));
+        var segIdx = 0;
+        var segFrac = 0;
+        for (var si = 0; si < items.length - 1; si++) {
+          var t0 = new Date(items[si].datetime).getTime();
+          var t1 = new Date(items[si + 1].datetime).getTime();
+          if (clampedMs >= t0 && clampedMs <= t1 && t1 > t0) {
+            segIdx = si;
+            segFrac = (clampedMs - t0) / (t1 - t0);
+            break;
+          }
+          if (si === items.length - 2 && clampedMs > t1) {
+            segIdx = si;
+            segFrac = 1;
+          }
+        }
+        nowX = padL + (segIdx + segFrac) * stepX;
+        var tv0 = items[segIdx].temperature !== undefined ? items[segIdx].temperature : minT;
+        var tv1 = items[segIdx + 1].temperature !== undefined ? items[segIdx + 1].temperature : tv0;
+        var interpT = tv0 + (tv1 - tv0) * segFrac;
+        var ptTemp = (opts.nowTemp !== undefined && opts.nowTemp !== null && !isNaN(opts.nowTemp)) ? opts.nowTemp : interpT;
+        nowDispTemp = Math.round(ptTemp);
+        nowY = padTop + (1 - ((interpT - minT) / span)) * plotH;
+      }
+    }
 
     var pts = [];
     var barsHtml = '';
     var labelsHtml = '';
     var labelStep = items.length <= 12 ? 2 : (items.length <= 24 ? 3 : 6);
-    var barW = Math.max(10, Math.min(isAmb ? 38 : 34, stepX * 0.48));
+    var barW = Math.max(8, Math.min(isAmb ? 34 : 34, stepX * 0.54));
     var baseLineY = h - padBot;
 
     for (var k = 0; k < items.length; k++) {
@@ -4282,22 +4321,27 @@
       pts.push(x.toFixed(1) + ',' + y.toFixed(1));
 
       var rainPct = items[k].precipitation_probability ? Math.min(100, Math.max(0, Math.round(items[k].precipitation_probability))) : 0;
+      var isPastBar = (nowX !== null && x < nowX - 2);
       if (rainPct > 0) {
         var bh = Math.max(8, (rainPct / 100) * plotH);
         var by = baseLineY - bh;
-        barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="4" fill="url(#wRainBarGrad)" stroke="rgba(125,211,252,0.65)" stroke-width="1"/>';
+        barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3.5" fill="url(#wRainBarGrad)" stroke="rgba(125,211,252,0.65)" stroke-width="1"' + (isPastBar ? ' opacity="0.55"' : '') + '/>';
         if (rainPct >= 15 && bh >= 16 && (items.length <= 14 || k % 2 === 0)) {
-          barsHtml += '<text x="' + x.toFixed(1) + '" y="' + (baseLineY - 4).toFixed(1) + '" text-anchor="middle" fill="#e0f2fe" font-size="' + (isAmb ? '11.5' : '9.5') + '" font-weight="700">' + rainPct + '%</text>';
+          barsHtml += '<text x="' + x.toFixed(1) + '" y="' + (baseLineY - 4).toFixed(1) + '" text-anchor="middle" fill="#e0f2fe" font-size="' + (isAmb ? '11' : '9.5') + '" font-weight="700">' + rainPct + '%</text>';
         }
       } else {
-        barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + (baseLineY - 3).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="3" rx="1.5" fill="rgba(56,189,248,0.22)"/>';
+        barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + (baseLineY - 3).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="3" rx="1.5" fill="rgba(56,189,248,' + (isPastBar ? '0.14' : '0.24') + ')"/>';
       }
 
       if (k === 0 || k === items.length - 1 || (k % labelStep === 0 && (items.length - 1 - k) >= Math.ceil(labelStep / 2))) {
+        var nearNow = (nowX !== null && Math.abs(x - nowX) < 34);
         labelsHtml +=
-          '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (isAmb ? '5' : '3.8') + '" fill="#0b1120" stroke="#fde047" stroke-width="' + (isAmb ? '2.6' : '2.2') + '"/>' +
-          '<text x="' + x.toFixed(1) + '" y="' + (y - (isAmb ? 12 : 8)).toFixed(1) + '" text-anchor="middle" fill="#f8fafc" font-size="' + (isAmb ? '14.5' : '11.5') + '" font-weight="700">' + Math.round(tv) + '\u00B0</text>' +
-          '<text x="' + x.toFixed(1) + '" y="' + (h - (isAmb ? 6 : 5)) + '" text-anchor="middle" fill="#94a3b8" font-size="' + (isAmb ? '13' : '10.5') + '" font-weight="600">' + escapeHtml(formatHourLabel(items[k].datetime)) + '</text>';
+          '<text x="' + x.toFixed(1) + '" y="' + (h - (isAmb ? 6 : 5)) + '" text-anchor="middle" fill="' + (isPastBar ? '#64748b' : '#94a3b8') + '" font-size="' + (isAmb ? '12.5' : '10.5') + '" font-weight="600">' + escapeHtml(formatHourLabel(items[k].datetime)) + '</text>';
+        if (!nearNow) {
+          labelsHtml +=
+            '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (isAmb ? '4.5' : '3.8') + '" fill="#0b1120" stroke="' + (isPastBar ? 'rgba(253,224,71,0.58)' : '#fde047') + '" stroke-width="' + (isAmb ? '2.4' : '2.2') + '"/>' +
+            '<text x="' + x.toFixed(1) + '" y="' + (y - (isAmb ? 11 : 8)).toFixed(1) + '" text-anchor="middle" fill="' + (isPastBar ? '#cbd5e1' : '#f8fafc') + '" font-size="' + (isAmb ? '13.5' : '11.5') + '" font-weight="700">' + Math.round(tv) + '\u00B0</text>';
+        }
       }
     }
 
@@ -4307,6 +4351,28 @@
       var firstX = padL.toFixed(1);
       var lastX = (padL + (items.length - 1) * stepX).toFixed(1);
       areaPath = '<path d="' + linePath + ' L ' + lastX + ' ' + baseLineY + ' L ' + firstX + ' ' + baseLineY + ' Z" fill="url(#wTempAreaAmb)"/>';
+    }
+
+    var nowOverlayHtml = '';
+    var pastShadeHtml = '';
+    if (nowX !== null && nowY !== null) {
+      if (nowX > padL + 2) {
+        pastShadeHtml = '<rect x="' + padL + '" y="' + padTop + '" width="' + (nowX - padL).toFixed(1) + '" height="' + plotH + '" fill="rgba(7, 13, 28, 0.30)"/>';
+      }
+      var pillW = 78;
+      var pillH = 22;
+      var pillCx = Math.max(padL + pillW / 2 + 2, Math.min(w - padR - pillW / 2 - 2, nowX));
+      // Keep clear of the top-right legend when late in the evening
+      var pillY = 14;
+      if (pillCx + pillW / 2 > w - 235) { pillY = padTop - 24; }
+      var triTipY = pillY + pillH + 5;
+      nowOverlayHtml =
+        '<line x1="' + nowX.toFixed(1) + '" y1="' + (pillY + pillH).toFixed(1) + '" x2="' + nowX.toFixed(1) + '" y2="' + baseLineY + '" stroke="rgba(56,189,248,0.85)" stroke-width="2" stroke-dasharray="4 4"/>' +
+        '<rect x="' + (pillCx - pillW / 2).toFixed(1) + '" y="' + pillY.toFixed(1) + '" width="' + pillW + '" height="' + pillH + '" rx="11" fill="#0ea5e9" stroke="#e0f2fe" stroke-width="1.2"/>' +
+        '<text x="' + pillCx.toFixed(1) + '" y="' + (pillY + 15).toFixed(1) + '" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="800" letter-spacing="0.4">NOW ' + nowDispTemp + '\u00B0</text>' +
+        '<polygon points="' + (nowX - 5).toFixed(1) + ',' + (pillY + pillH).toFixed(1) + ' ' + (nowX + 5).toFixed(1) + ',' + (pillY + pillH).toFixed(1) + ' ' + nowX.toFixed(1) + ',' + triTipY.toFixed(1) + '" fill="#0ea5e9"/>' +
+        '<circle cx="' + nowX.toFixed(1) + '" cy="' + nowY.toFixed(1) + '" r="11" fill="rgba(56,189,248,0.26)"/>' +
+        '<circle cx="' + nowX.toFixed(1) + '" cy="' + nowY.toFixed(1) + '" r="6" fill="#38bdf8" stroke="#ffffff" stroke-width="2.5"/>';
     }
     var midY = (padTop + baseLineY) / 2;
     var axisFs = isAmb ? '12.5' : '10';
@@ -4345,7 +4411,9 @@
           areaPath +
           barsHtml +
           '<path d="' + linePath + '" fill="none" stroke="url(#wTempLine)" stroke-width="' + (isAmb ? '3.5' : '3') + '" stroke-linecap="round" stroke-linejoin="round"/>' +
+          pastShadeHtml +
           labelsHtml +
+          nowOverlayHtml +
         '</svg>' +
       '</div>'
     );
@@ -5144,11 +5212,18 @@
       return (hDec < riseH || hDec >= setH) ? 'clear-night' : 'sunny';
     }
 
-    // Next 12 hours for temp/rain graph & 8-hour strip + peak 24h rain outlook
+    // Full current day (12 AM - 11 PM) by combining today's observed HA history + today's remaining hourly forecast
+    var todayHist = (weatherForecastCache.entityId === (w && w.entity_id) && weatherForecastCache.todayHistory && weatherForecastCache.todayHistory.length > 0)
+      ? weatherForecastCache.todayHistory : [];
     var futureHoursAll = [];
     var nowMs = now.getTime();
+    var todayY = now.getFullYear();
+    var todayM = now.getMonth();
+    var todayD = now.getDate();
+    var curHour = now.getHours();
     var maxRain24 = 0;
     var maxRainTime = '';
+    var futureByHour = {};
     for (var fi = 0; fi < hourly.length; fi++) {
       var hDt = new Date(hourly[fi].datetime);
       if (isNaN(hDt.getTime()) || hDt.getTime() > (nowMs + 900000)) {
@@ -5158,8 +5233,71 @@
           if (rp > maxRain24) { maxRain24 = rp; maxRainTime = formatHourLabel(hourly[fi].datetime); }
         }
       }
+      if (!isNaN(hDt.getTime()) && hDt.getFullYear() === todayY && hDt.getMonth() === todayM && hDt.getDate() === todayD) {
+        futureByHour[hDt.getHours()] = hourly[fi];
+      }
     }
     var rainOutlookStr = maxRain24 >= 15 ? (maxRain24 + '% ' + maxRainTime) : 'Dry (' + maxRain24 + '%)';
+
+    var histByHour = {};
+    for (var thi = 0; thi < todayHist.length; thi++) {
+      var thDt = new Date(todayHist[thi].datetime);
+      if (!isNaN(thDt.getTime()) && thDt.getFullYear() === todayY && thDt.getMonth() === todayM && thDt.getDate() === todayD) {
+        histByHour[thDt.getHours()] = todayHist[thi];
+      }
+    }
+
+    var fullDayItems = [];
+    var hasFullDay = false;
+    var lastValidTemp = (curNum !== null && !isNaN(curNum)) ? curNum : null;
+    for (var dh = 0; dh < 24; dh++) {
+      var slotDt = new Date(todayY, todayM, todayD, dh, 0, 0, 0);
+      if (dh < curHour) {
+        if (histByHour[dh]) {
+          hasFullDay = true;
+          lastValidTemp = histByHour[dh].temperature;
+          fullDayItems.push({
+            datetime: slotDt.toISOString(),
+            condition: histByHour[dh].condition || cond,
+            temperature: histByHour[dh].temperature,
+            precipitation_probability: histByHour[dh].precipitation_probability || 0
+          });
+        }
+      } else if (dh === curHour) {
+        var curSlotTemp = (curNum !== null && !isNaN(curNum)) ? curNum : (histByHour[dh] ? histByHour[dh].temperature : (futureByHour[dh] ? futureByHour[dh].temperature : lastValidTemp));
+        if (curSlotTemp !== null) {
+          lastValidTemp = curSlotTemp;
+          fullDayItems.push({
+            datetime: slotDt.toISOString(),
+            condition: cond,
+            temperature: curSlotTemp,
+            precipitation_probability: (futureByHour[dh] && futureByHour[dh].precipitation_probability) ? futureByHour[dh].precipitation_probability : 0
+          });
+        }
+      } else {
+        if (futureByHour[dh]) {
+          lastValidTemp = futureByHour[dh].temperature;
+          fullDayItems.push({
+            datetime: slotDt.toISOString(),
+            condition: futureByHour[dh].condition || cond,
+            temperature: futureByHour[dh].temperature,
+            precipitation_probability: futureByHour[dh].precipitation_probability || 0
+          });
+        } else if (lastValidTemp !== null && fullDayItems.length > 0) {
+          fullDayItems.push({
+            datetime: slotDt.toISOString(),
+            condition: cond,
+            temperature: lastValidTemp,
+            precipitation_probability: 0
+          });
+        }
+      }
+    }
+
+    var chartSeries = (fullDayItems.length >= 6 && (hasFullDay || curHour <= 1)) ? fullDayItems : futureHoursAll;
+    var chartTitle = (chartSeries === fullDayItems)
+      ? 'Today \u00B7 Full-Day Temperature & Rain Chance'
+      : 'Next 12 Hours \u00B7 Temperature & Rain Chance';
 
     var pills = [];
     if (feels) { pills.push('<div class="amb-stat-chip"><span>Feels Like</span><strong>' + escapeHtml(feels) + '</strong></div>'); }
@@ -5170,8 +5308,14 @@
     else if (uv !== null) { pills.push('<div class="amb-stat-chip"><span>UV Index</span><strong>' + escapeHtml(uv) + '</strong></div>'); }
     pills.push('<div class="amb-stat-chip"><span>Next 24h Rain</span><strong>' + escapeHtml(rainOutlookStr) + '</strong></div>');
 
-    var chartHtml = futureHoursAll.length >= 4
-      ? '<div class="amb-w-chart-box">' + buildWeatherHourlyChartSvg(futureHoursAll, tempUnit, { ambient: true, width: 780, height: 345 }) + '</div>'
+    var chartHtml = chartSeries.length >= 4
+      ? '<div class="amb-w-chart-box">' + buildWeatherHourlyChartSvg(chartSeries, tempUnit, {
+          ambient: true,
+          width: 780,
+          height: 345,
+          nowMs: nowMs,
+          nowTemp: curNum
+        }) + '</div>'
       : '';
 
     var stripHours = futureHoursAll.slice(0, 7);
@@ -5254,7 +5398,7 @@
             (indoorDeltaStr ? '<div class="amb-w-indoor-pill"><i class="mdi mdi-home-thermometer"></i><span>' + escapeHtml(indoorDeltaStr) + '</span></div>' : '') +
           '</div>' +
           '<div class="amb-stat-row amb-w-metrics">' + pills.join('') + '</div>' +
-          '<div class="amb-sub-title" style="margin:12px 0 6px 0;">Next 12 Hours \u00B7 Temperature &amp; Rain Chance</div>' +
+          '<div class="amb-sub-title" style="margin:12px 0 6px 0;">' + chartTitle + '</div>' +
           chartHtml +
           hrHtml +
         '</div>' +

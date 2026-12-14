@@ -5,6 +5,10 @@
  * Features:
  * - Zone-aware transitions (Sidebar <-> Filter Bar / Header / Scrollable Content)
  * - Strict edge-to-edge + perpendicular-overlap-first spatial scoring
+ * - Universal scrolling across every page & pane:
+ *     1. D-Pad Up/Down & PageUp/PageDown/Ch+/Ch- buttons (even on read-only charts/tables)
+ *     2. Scroll wheel on any scrollable container (main content, Rooms rail/detail, modals, nav)
+ *     3. Mouse / Air Mouse click-and-drag scroll + wider scrollbar + auto-hiding Up/Down buttons
  * - Scroll-clipping visibility checks (never focuses elements scrolled behind headers)
  * - Virtual-keyboard-safe hover (never blurs an active <input> on Magic Remote movement)
  * - Full-card focus forwarding (.tile-card.card-focused / .routine-card.card-focused)
@@ -24,6 +28,13 @@
   var pointerVisible = false;
   var lastMouseX = -1;
   var lastMouseY = -1;
+  var scrollAnimId = null;
+  var scrollControlsEl = null;
+  var scrollUpBtn = null;
+  var scrollDownBtn = null;
+  var scrollHoldTimer = null;
+  var scrollHoldInterval = null;
+  var suppressNextClick = false;
 
   function isVisible(el) {
     if (!el || el.disabled) {
@@ -33,10 +44,211 @@
     return rect.width > 0 && rect.height > 0;
   }
 
+  function isVerticallyScrollable(el) {
+    if (!el || el === document || el === document.body || el === document.documentElement) {
+      return false;
+    }
+    if (el.scrollHeight <= el.clientHeight + 2) {
+      return false;
+    }
+    if (global.getComputedStyle) {
+      var ov = global.getComputedStyle(el).overflowY;
+      return ov === 'auto' || ov === 'scroll';
+    }
+    return true;
+  }
+
+  function findScrollableAncestor(el, limitRoot) {
+    var cur = el;
+    var stopAt = limitRoot || document;
+    while (cur && cur !== stopAt && cur !== document) {
+      if (isVerticallyScrollable(cur)) {
+        return cur;
+      }
+      cur = cur.parentNode;
+    }
+    if (stopAt && stopAt !== document && isVerticallyScrollable(stopAt)) {
+      return stopAt;
+    }
+    return null;
+  }
+
+  function findScrollableDescendant(root) {
+    if (!root || !root.querySelectorAll) { return null; }
+    if (isVerticallyScrollable(root)) { return root; }
+    var preferred = root.querySelector('.rooms-detail-pane, .detail-modal-body, .modal-body, .modal-scroll, .content-scroll');
+    if (preferred && isVerticallyScrollable(preferred)) {
+      return preferred;
+    }
+    var all = root.querySelectorAll('div, section, main');
+    for (var i = 0; i < all.length; i++) {
+      if (isVerticallyScrollable(all[i])) {
+        return all[i];
+      }
+    }
+    return null;
+  }
+
+  function getActiveScrollContainer(forEl) {
+    var isScopedModal = scopeRoot && scopeRoot !== document;
+    if (isScopedModal) {
+      var mAnc = forEl ? findScrollableAncestor(forEl, scopeRoot) : null;
+      return mAnc || findScrollableDescendant(scopeRoot);
+    }
+    if (forEl) {
+      var anc = findScrollableAncestor(forEl, document);
+      if (anc) { return anc; }
+    }
+    var contentScroll = document.getElementById('content-scroll');
+    if (contentScroll && isVerticallyScrollable(contentScroll)) {
+      return contentScroll;
+    }
+    var roomsDetail = document.querySelector('.rooms-detail-pane');
+    if (roomsDetail && isVerticallyScrollable(roomsDetail)) {
+      return roomsDetail;
+    }
+    var roomsRail = document.querySelector('.rooms-rail');
+    if (roomsRail && isVerticallyScrollable(roomsRail)) {
+      return roomsRail;
+    }
+    return contentScroll || roomsDetail || null;
+  }
+
+  function getMainScrollContainer() {
+    var contentScroll = document.getElementById('content-scroll');
+    if (contentScroll && isVerticallyScrollable(contentScroll)) {
+      return contentScroll;
+    }
+    var roomsDetail = document.querySelector('.rooms-detail-pane');
+    if (roomsDetail && isVerticallyScrollable(roomsDetail)) {
+      return roomsDetail;
+    }
+    return null;
+  }
+
+  function scrollBySmooth(container, deltaY) {
+    if (!container || !deltaY) { return false; }
+    var maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    if (maxScroll <= 1) { return false; }
+    var startTop = container.scrollTop;
+    var targetTop = Math.max(0, Math.min(maxScroll, startTop + deltaY));
+    if (Math.abs(targetTop - startTop) < 1) { return false; }
+
+    if (scrollAnimId && global.cancelAnimationFrame) {
+      global.cancelAnimationFrame(scrollAnimId);
+      scrollAnimId = null;
+    }
+
+    if (!global.requestAnimationFrame) {
+      container.scrollTop = targetTop;
+      updateScrollControls();
+      return true;
+    }
+
+    var startTime = new Date().getTime();
+    var duration = 140;
+    var step = function () {
+      var elapsed = new Date().getTime() - startTime;
+      var t = Math.min(1, elapsed / duration);
+      var eased = 1 - Math.pow(1 - t, 3);
+      container.scrollTop = startTop + (targetTop - startTop) * eased;
+      if (t < 1) {
+        scrollAnimId = global.requestAnimationFrame(step);
+      } else {
+        scrollAnimId = null;
+        container.scrollTop = targetTop;
+        updateScrollControls();
+      }
+    };
+    scrollAnimId = global.requestAnimationFrame(step);
+    return true;
+  }
+
+  function updateScrollControls() {
+    if (!scrollControlsEl || !scrollUpBtn || !scrollDownBtn) { return; }
+    var isScopedModal = scopeRoot && scopeRoot !== document;
+    if (isScopedModal) {
+      scrollControlsEl.className = 'tv-scroll-controls hidden';
+      return;
+    }
+    var sc = getMainScrollContainer();
+    if (!sc || sc.scrollHeight <= sc.clientHeight + 12) {
+      scrollControlsEl.className = 'tv-scroll-controls hidden';
+      return;
+    }
+    var canUp = sc.scrollTop > 10;
+    var canDown = (sc.scrollTop + sc.clientHeight) < (sc.scrollHeight - 10);
+    if (!canUp && !canDown) {
+      scrollControlsEl.className = 'tv-scroll-controls hidden';
+      return;
+    }
+    scrollControlsEl.className = 'tv-scroll-controls';
+    scrollUpBtn.className = 'tv-scroll-btn' + (canUp ? '' : ' is-disabled');
+    scrollDownBtn.className = 'tv-scroll-btn' + (canDown ? '' : ' is-disabled');
+  }
+
+  function mountScrollControls() {
+    if (scrollControlsEl) { return; }
+    var mainEl = document.getElementById('main');
+    if (!mainEl) { return; }
+    scrollControlsEl = document.createElement('div');
+    scrollControlsEl.id = 'tv-scroll-controls';
+    scrollControlsEl.className = 'tv-scroll-controls hidden';
+    scrollControlsEl.setAttribute('data-no-drag', '1');
+
+    scrollUpBtn = document.createElement('button');
+    scrollUpBtn.type = 'button';
+    scrollUpBtn.className = 'tv-scroll-btn';
+    scrollUpBtn.setAttribute('aria-label', 'Scroll Up');
+    scrollUpBtn.setAttribute('data-no-drag', '1');
+    scrollUpBtn.innerHTML = '<i class="mdi mdi-chevron-up"></i>';
+
+    scrollDownBtn = document.createElement('button');
+    scrollDownBtn.type = 'button';
+    scrollDownBtn.className = 'tv-scroll-btn';
+    scrollDownBtn.setAttribute('aria-label', 'Scroll Down');
+    scrollDownBtn.setAttribute('data-no-drag', '1');
+    scrollDownBtn.innerHTML = '<i class="mdi mdi-chevron-down"></i>';
+
+    function stopHold() {
+      if (scrollHoldTimer) { clearTimeout(scrollHoldTimer); scrollHoldTimer = null; }
+      if (scrollHoldInterval) { clearInterval(scrollHoldInterval); scrollHoldInterval = null; }
+    }
+
+    function bindScrollBtn(btn, dir) {
+      btn.onclick = function (e) {
+        if (e && e.stopPropagation) { e.stopPropagation(); }
+        var sc = getMainScrollContainer();
+        if (sc) { scrollBySmooth(sc, dir * 320); }
+      };
+      btn.onmousedown = function (e) {
+        if (e && e.stopPropagation) { e.stopPropagation(); }
+        stopHold();
+        scrollHoldTimer = setTimeout(function () {
+          scrollHoldInterval = setInterval(function () {
+            var sc = getMainScrollContainer();
+            if (!sc) { stopHold(); return; }
+            sc.scrollTop += dir * 64;
+            updateScrollControls();
+          }, 45);
+        }, 260);
+      };
+      btn.onmouseup = stopHold;
+      btn.onmouseleave = stopHold;
+    }
+
+    bindScrollBtn(scrollUpBtn, -1);
+    bindScrollBtn(scrollDownBtn, 1);
+
+    scrollControlsEl.appendChild(scrollUpBtn);
+    scrollControlsEl.appendChild(scrollDownBtn);
+    mainEl.appendChild(scrollControlsEl);
+  }
+
   function isInScrollView(el) {
-    var scrollContainer = document.getElementById('content-scroll');
-    if (scrollContainer && scrollContainer.contains(el)) {
-      var cRect = scrollContainer.getBoundingClientRect();
+    var sc = findScrollableAncestor(el, document);
+    if (sc && sc.contains(el)) {
+      var cRect = sc.getBoundingClientRect();
       var eRect = el.getBoundingClientRect();
       // Must have at least 4px inside the visible scroll viewport (prevents jumping to cards clipped behind the header)
       if (eRect.bottom <= cRect.top + 4 || eRect.top >= cRect.bottom - 4) {
@@ -59,15 +271,15 @@
   }
 
   function scrollIntoViewSmooth(el) {
-    var scrollContainer = document.getElementById('content-scroll');
-    if (scrollContainer && scrollContainer.contains(el)) {
-      var cRect = scrollContainer.getBoundingClientRect();
+    var sc = findScrollableAncestor(el, document);
+    if (sc && sc.contains(el)) {
+      var cRect = sc.getBoundingClientRect();
       var eRect = el.getBoundingClientRect();
       var pad = 28;
       if (eRect.top < cRect.top + pad) {
-        scrollContainer.scrollTop -= (cRect.top + pad - eRect.top);
+        sc.scrollTop -= (cRect.top + pad - eRect.top);
       } else if (eRect.bottom > cRect.bottom - pad) {
-        scrollContainer.scrollTop += (eRect.bottom - cRect.bottom + pad);
+        sc.scrollTop += (eRect.bottom - cRect.bottom + pad);
       }
     }
 
@@ -82,6 +294,7 @@
         filterBar.scrollLeft += (feRect.right - fRect.right + fPad);
       }
     }
+    updateScrollControls();
   }
 
   function setParentCardFocus(el, active) {
@@ -189,7 +402,6 @@
       var centerDist = 0;
 
       if (direction === 'right') {
-        // Must genuinely lie to the right of fromEl's right edge (with small tolerance for borders/overlap)
         if (r.left < rect.right - 8) { continue; }
         edgeGap = Math.max(0, r.left - rect.right);
         perpOverlap = rangeOverlap(rect.top, rect.bottom, r.top, r.bottom);
@@ -216,15 +428,12 @@
       }
 
       if (perpOverlap > 4) {
-        // Pass 1 (Aligned Band): directly in the same visual row (left/right) or column (up/down)
-        // Strongly prioritize shortest edge gap, with center alignment as tie-breaker
         var alignedScore = edgeGap * 4 + centerDist * 0.45;
         if (alignedScore < bestAlignedScore) {
           bestAlignedScore = alignedScore;
           bestAligned = cand;
         }
       } else {
-        // Pass 2 (Cone Fallback): closest in the requested half-plane when nothing is directly aligned
         var fallbackScore = edgeGap + perpDist * 3.2 + centerDist * 0.3;
         if (fallbackScore < bestFallbackScore) {
           bestFallbackScore = fallbackScore;
@@ -250,6 +459,21 @@
     return false;
   }
 
+  function tryScrollDirection(sc, direction) {
+    if (!sc || (direction !== 'down' && direction !== 'up')) { return false; }
+    var step = 280;
+    if (direction === 'down') {
+      if (sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2) {
+        return scrollBySmooth(sc, step);
+      }
+    } else if (direction === 'up') {
+      if (sc.scrollTop > 2) {
+        return scrollBySmooth(sc, -step);
+      }
+    }
+    return false;
+  }
+
   function move(direction) {
     ensureFocus();
     if (!currentEl) {
@@ -258,11 +482,18 @@
 
     var isScopedModal = scopeRoot && scopeRoot !== document;
 
-    // 1. Inside any modal (Detail, Camera, Exit): strictly edge-to-edge within modal scope
+    // 1. Inside any modal (Detail, Camera, Exit, Settings): spatial move + fallback scroll
     if (isScopedModal) {
       var modalList = getFocusables(scopeRoot);
       var modalBest = findBestCandidate(currentEl, modalList, direction);
-      if (modalBest) { setFocus(modalBest, false); }
+      if (modalBest) {
+        setFocus(modalBest, false);
+        return;
+      }
+      if (direction === 'down' || direction === 'up') {
+        var modalSc = getActiveScrollContainer(currentEl);
+        tryScrollDirection(modalSc, direction);
+      }
       return;
     }
 
@@ -270,6 +501,7 @@
     var mainEl = document.getElementById('main');
     var filterBar = document.getElementById('filter-bar');
     var scrollContainer = document.getElementById('content-scroll');
+    var activeScroll = getActiveScrollContainer(currentEl);
     var inSidebar = !!(sidebar && sidebar.contains(currentEl));
     var inFilterBar = !!(filterBar && filterBar.contains(currentEl));
     var inScroll = !!(scrollContainer && scrollContainer.contains(currentEl));
@@ -280,16 +512,18 @@
       if (direction === 'up' || direction === 'down') {
         var sbItems = getFocusables(sidebar);
         var sbNext = findBestCandidate(currentEl, sbItems, direction);
-        if (sbNext) { setFocus(sbNext, false); }
+        if (sbNext) {
+          setFocus(sbNext, false);
+        } else {
+          tryScrollDirection(findScrollableAncestor(currentEl, sidebar), direction);
+        }
         return;
       }
       if (direction === 'right') {
-        // Restore last focused element in main if still visible on screen
         if (lastContentEl && mainEl && mainEl.contains(lastContentEl) && isVisible(lastContentEl) && isInScrollView(lastContentEl)) {
           setFocus(lastContentEl, false);
           return;
         }
-        // Otherwise pick the active filter pill or top-left visible item in content
         if (filterBar && isVisible(filterBar)) {
           var activePill = filterBar.querySelector('.filter-pill.active.focusable');
           if (activePill && isVisible(activePill)) {
@@ -330,7 +564,11 @@
           if (isInScrollView(scList[sv])) { scVis.push(scList[sv]); }
         }
         var dTarget = findBestCandidate(currentEl, scVis.length > 0 ? scVis : scList, 'down');
-        if (dTarget) { setFocus(dTarget, false); }
+        if (dTarget) {
+          setFocus(dTarget, false);
+        } else {
+          tryScrollDirection(getMainScrollContainer(), 'down');
+        }
         return;
       }
       if (direction === 'up') {
@@ -347,34 +585,40 @@
     var allMainNodes = getFocusables(mainEl || document);
     for (var j = 0; j < allMainNodes.length; j++) {
       var node = allMainNodes[j];
-      // For UP/DOWN inside content-scroll, allow offscreen scroll targets below/above ONLY in the direction of travel,
-      // while blocking elements scrolled behind the top header when trying to go LEFT/RIGHT!
       if (scrollContainer && scrollContainer.contains(node)) {
         if (direction === 'left' || direction === 'right') {
           if (!isInScrollView(node)) { continue; }
         } else if (direction === 'up' && inScroll) {
-          // Allow scrolling up to cards above inside content-scroll, OR filter bar/header if at top
-          var sRect = scrollContainer.getBoundingClientRect();
+          var sRect = (activeScroll || scrollContainer).getBoundingClientRect();
           var nRect = node.getBoundingClientRect();
-          if (nRect.bottom <= sRect.top + 4 && scrollContainer.scrollTop <= 8) {
+          if (nRect.bottom <= sRect.top + 4 && (activeScroll || scrollContainer).scrollTop <= 8) {
             continue;
           }
         }
       }
-      // If we are inside content-scroll and pressing LEFT/RIGHT, stay inside content-scroll (never jump up to header/filter)
       if (inScroll && (direction === 'left' || direction === 'right')) {
         if (!scrollContainer.contains(node)) { continue; }
       }
       mainCandidates.push(node);
     }
 
-    // If inside content-scroll and pressing UP when already near the top, prefer filterBar active pill / header over clipped nodes
+    // 4a. Pressing UP inside scrollable content:
+    // If the user scrolled down past read-only content (e.g. Energy charts/tables), scroll smoothly UP first
+    // before jumping out of the scroll pane to the filter bar or header!
     if (inScroll && direction === 'up') {
+      var paneSc = activeScroll || scrollContainer;
       var curRect = currentEl.getBoundingClientRect();
-      var scRect = scrollContainer.getBoundingClientRect();
+      var scRect = paneSc.getBoundingClientRect();
+
+      // If current focused element has been scrolled off the top, scroll back up first so user sees top content
+      if (paneSc.scrollTop > 4 && curRect.top < scRect.top - 4) {
+        tryScrollDirection(paneSc, 'up');
+        return;
+      }
+
       var aboveInScroll = [];
       for (var k = 0; k < mainCandidates.length; k++) {
-        if (scrollContainer.contains(mainCandidates[k])) {
+        if (paneSc.contains(mainCandidates[k])) {
           var kr = mainCandidates[k].getBoundingClientRect();
           if (kr.bottom <= curRect.top + 8) {
             aboveInScroll.push(mainCandidates[k]);
@@ -384,11 +628,20 @@
       if (aboveInScroll.length > 0) {
         var nextInScroll = findBestCandidate(currentEl, aboveInScroll, 'up');
         if (nextInScroll) {
+          var nr = nextInScroll.getBoundingClientRect();
+          if (nr.bottom < scRect.top - 220 && paneSc.scrollTop > 4) {
+            tryScrollDirection(paneSc, 'up');
+            return;
+          }
           setFocus(nextInScroll, false);
           return;
         }
       }
-      // Nothing above inside content-scroll -> jump cleanly to active filter pill or header button
+      // Nothing focusable above inside this scroll pane: scroll up to top before leaving the pane
+      if (paneSc.scrollTop > 4) {
+        tryScrollDirection(paneSc, 'up');
+        return;
+      }
       if (filterBar && isVisible(filterBar)) {
         var fPills = getFocusables(filterBar);
         var fBest = findBestCandidate(currentEl, fPills, 'up');
@@ -400,17 +653,32 @@
         var hBest = findBestCandidate(currentEl, hList, 'up');
         if (hBest) { setFocus(hBest, false); return; }
       }
-      // If scrollTop > 0 and nothing focused, scroll up gently
-      if (scrollContainer.scrollTop > 0 && curRect.top < scRect.top + 60) {
-        scrollContainer.scrollTop = 0;
-      }
       return;
     }
 
     var best = findBestCandidate(currentEl, mainCandidates, direction);
     if (best) {
+      // When pressing DOWN inside a scrollable pane and the next focusable is far off-screen below
+      // (past read-only charts/tables), scroll smoothly first so the user doesn't skip past them!
+      if (direction === 'down' && activeScroll && activeScroll.contains(best)) {
+        var bRect = best.getBoundingClientRect();
+        var aRect = activeScroll.getBoundingClientRect();
+        if (bRect.top > aRect.bottom + 240 && activeScroll.scrollTop + activeScroll.clientHeight < activeScroll.scrollHeight - 2) {
+          tryScrollDirection(activeScroll, 'down');
+          return;
+        }
+      }
       setFocus(best, false);
       return;
+    }
+
+    // 4b. No focusable element in the requested vertical direction -> smoothly scroll the active pane!
+    // Enables full D-Pad button scrolling on Energy, Weather, Rooms, Settings, and any tall page.
+    if (direction === 'down' || direction === 'up') {
+      var fallbackSc = activeScroll || getMainScrollContainer();
+      if (tryScrollDirection(fallbackSc, direction)) {
+        return;
+      }
     }
 
     // If pressing LEFT from the leftmost element in Main Content / Header -> cleanly move to active Sidebar item!
@@ -469,6 +737,14 @@
     } else if (code === 40) { // Down
       e.preventDefault();
       move('down');
+    } else if (code === 33 || code === 427) { // PageUp / LG Channel Up
+      e.preventDefault();
+      var puSc = getActiveScrollContainer(currentEl);
+      if (puSc) { scrollBySmooth(puSc, -Math.round(puSc.clientHeight * 0.65)); }
+    } else if (code === 34 || code === 428) { // PageDown / LG Channel Down
+      e.preventDefault();
+      var pdSc = getActiveScrollContainer(currentEl);
+      if (pdSc) { scrollBySmooth(pdSc, Math.round(pdSc.clientHeight * 0.65)); }
     } else if (code === 13) { // OK / Enter (supports short press & long press)
       e.preventDefault();
       if (!okHoldTimer && !okHoldFired) {
@@ -509,6 +785,83 @@
     }
   }
 
+  function setupMouseDragScroll() {
+    var dragSc = null;
+    var dragStartY = 0;
+    var dragStartScroll = 0;
+    var dragging = false;
+
+    function shouldIgnoreTarget(t) {
+      var cur = t;
+      while (cur && cur !== document) {
+        if (cur.tagName === 'INPUT' || cur.tagName === 'TEXTAREA' || cur.tagName === 'SELECT') {
+          return true;
+        }
+        if (cur.getAttribute && cur.getAttribute('data-no-drag') === '1') {
+          return true;
+        }
+        if (cur.className && typeof cur.className === 'string') {
+          if (cur.className.indexOf('reordering') !== -1 || cur.className.indexOf('slider') !== -1) {
+            return true;
+          }
+        }
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+
+    document.addEventListener('mousedown', function (e) {
+      if (e.button !== 0) { return; }
+      if (shouldIgnoreTarget(e.target)) { return; }
+      var sc = findScrollableAncestor(e.target, document);
+      if (!sc) { return; }
+      // Let native scrollbar thumb dragging work normally if user clicked on the right scrollbar edge
+      var rect = sc.getBoundingClientRect();
+      if (e.clientX >= rect.right - 16) { return; }
+      dragSc = sc;
+      dragStartY = e.clientY;
+      dragStartScroll = sc.scrollTop;
+      dragging = false;
+    }, false);
+
+    document.addEventListener('mousemove', function (e) {
+      if (!dragSc) { return; }
+      var dy = e.clientY - dragStartY;
+      if (!dragging && Math.abs(dy) > 8) {
+        dragging = true;
+        if (document.body.className.indexOf('is-grab-scrolling') === -1) {
+          document.body.className = (document.body.className + ' is-grab-scrolling').trim();
+        }
+      }
+      if (dragging) {
+        dragSc.scrollTop = dragStartScroll - dy;
+        updateScrollControls();
+      }
+    }, false);
+
+    function endDrag() {
+      if (dragging) {
+        suppressNextClick = true;
+        setTimeout(function () { suppressNextClick = false; }, 120);
+        document.body.className = document.body.className.replace(/\bis-grab-scrolling\b/g, '').replace(/\s+/g, ' ').trim();
+      }
+      dragSc = null;
+      dragging = false;
+    }
+
+    document.addEventListener('mouseup', endDrag, false);
+    document.addEventListener('mouseleave', endDrag, false);
+
+    // Swallow the click event right after a mouse drag-scroll so it never accidentally activates a card
+    document.addEventListener('click', function (e) {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+  }
+
   function init(opts) {
     opts = opts || {};
     onBackHandler = opts.onBack || null;
@@ -516,8 +869,22 @@
     onLongOkHandler = opts.onLongOk || null;
     onFocusChangeHandler = opts.onFocusChange || null;
 
+    mountScrollControls();
+    setupMouseDragScroll();
+
     document.addEventListener('keydown', handleKeyDown, false);
     document.addEventListener('keyup', handleKeyUp, false);
+
+    // Keep floating scroll buttons synced on scroll, resize, and DOM updates
+    document.addEventListener('scroll', updateScrollControls, true);
+    global.addEventListener('resize', updateScrollControls, false);
+    var contentBody = document.getElementById('content-body');
+    if (contentBody && global.MutationObserver) {
+      var mo = new global.MutationObserver(function () {
+        setTimeout(updateScrollControls, 40);
+      });
+      mo.observe(contentBody, { childList: true, subtree: false });
+    }
 
     // LG webOS Magic Remote cursor visibility event
     document.addEventListener('cursorStateChange', function (e) {
@@ -600,21 +967,23 @@
       }
     }, false);
 
-    // Magic Remote scroll wheel support (bind ONLY ONE event to prevent double-scrolling on Chromium 38)
+    // Universal Scroll Wheel support across every scrollable container (main, Rooms rail/detail, modals, nav, filter bar)
     function handleWheel(e) {
       var delta = e.deltaY !== undefined ? e.deltaY : (-e.wheelDelta);
       if (!delta) {
         return;
       }
       var filterBar = document.getElementById('filter-bar');
-      if (filterBar && filterBar.contains(e.target)) {
+      if (filterBar && filterBar.contains(e.target) && filterBar.scrollWidth > filterBar.clientWidth + 2) {
         filterBar.scrollLeft += (delta > 0 ? 150 : -150);
         e.preventDefault();
         return;
       }
-      var scrollContainer = document.getElementById('content-scroll');
-      if (scrollContainer && (!scopeRoot || scopeRoot === document)) {
-        scrollContainer.scrollTop += (delta > 0 ? 200 : -200);
+      var limitRoot = (scopeRoot && scopeRoot !== document) ? scopeRoot : document;
+      var targetSc = findScrollableAncestor(e.target, limitRoot) || getActiveScrollContainer(currentEl);
+      if (targetSc && targetSc.scrollHeight > targetSc.clientHeight + 2) {
+        targetSc.scrollTop += (delta > 0 ? 200 : -200);
+        updateScrollControls();
         e.preventDefault();
       }
     }
@@ -627,12 +996,14 @@
     setFocus: setFocus,
     focusById: focusById,
     ensureFocus: ensureFocus,
+    refreshScrollControls: updateScrollControls,
     getCurrent: function () { return currentEl; },
     getCurrentFocusId: function () {
       return currentEl ? currentEl.getAttribute('data-focus-id') : null;
     },
     setScope: function (el) {
       scopeRoot = el || document;
+      updateScrollControls();
     }
   };
 })(window);

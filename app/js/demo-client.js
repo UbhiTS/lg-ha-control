@@ -556,7 +556,20 @@
         uv_index: dSpecs[d].uv
       });
     }
-    if (cb) { cb(null, { daily: daily, hourly: hourly }); }
+    var todayHistory = [];
+    var curH = now.getHours();
+    var diurnal = [58, 57, 56, 55, 54, 54, 55, 57, 60, 63, 66, 69, 71, 73, 74, 74, 72, 69, 66, 63, 61, 60, 59, 58];
+    for (var th = 0; th <= curH; th++) {
+      var td = new Date(now.getFullYear(), now.getMonth(), now.getDate(), th, 0, 0, 0);
+      todayHistory.push({
+        datetime: td.toISOString(),
+        condition: (th < 6 || th >= 19) ? 'clear-night' : 'sunny',
+        temperature: diurnal[th % 24],
+        precipitation_probability: 0,
+        isObserved: true
+      });
+    }
+    if (cb) { cb(null, { daily: daily, hourly: hourly, todayHistory: todayHistory }); }
   };
 
   DemoHAClient.prototype.get24hStats = function (statIds, cb) {

@@ -555,12 +555,93 @@ button, input {
 }
 
 .content-scroll::-webkit-scrollbar {
-  width: 6px;
+  width: 10px;
+}
+
+.content-scroll::-webkit-scrollbar-track {
+  background-color: rgba(255, 255, 255, 0.03);
+  border-radius: 5px;
 }
 
 .content-scroll::-webkit-scrollbar-thumb {
-  background-color: rgba(255, 255, 255, 0.15);
-  border-radius: 3px;
+  background-color: rgba(148, 163, 184, 0.28);
+  border-radius: 5px;
+}
+
+.content-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(56, 189, 248, 0.58);
+}
+
+/* Mouse drag-to-scroll cursor feedback & auto-hiding floating scroll controls */
+body.is-grab-scrolling,
+body.is-grab-scrolling * {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+.main {
+  position: relative;
+}
+
+.tv-scroll-controls {
+  position: absolute;
+  right: 22px;
+  bottom: 20px;
+  z-index: 40;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  pointer-events: auto;
+}
+
+.tv-scroll-controls.hidden {
+  display: none;
+}
+
+.tv-scroll-btn {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(56, 189, 248, 0.35);
+  background-color: rgba(11, 20, 38, 0.84);
+  color: #e2e8f0;
+  font-size: 28px;
+  line-height: 1;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-top: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+  -webkit-transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.16s ease, -webkit-transform 0.12s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.16s ease, transform 0.12s ease;
+}
+
+.tv-scroll-btn:first-child {
+  margin-top: 0;
+}
+
+.tv-scroll-btn:hover {
+  background-color: rgba(14, 165, 233, 0.34);
+  border-color: rgba(125, 211, 252, 0.85);
+  color: #ffffff;
+  -webkit-transform: scale(1.06);
+  transform: scale(1.06);
+}
+
+.tv-scroll-btn:active {
+  -webkit-transform: scale(0.95);
+  transform: scale(0.95);
+}
+
+.tv-scroll-btn.is-disabled {
+  opacity: 0.22;
+  pointer-events: none;
 }
 
 /* ==================== HOME OVERVIEW TAB ==================== */
@@ -5821,12 +5902,21 @@ button, input {
 }
 
 .rooms-detail-pane::-webkit-scrollbar {
-  width: 6px;
+  width: 10px;
+}
+
+.rooms-detail-pane::-webkit-scrollbar-track {
+  background-color: rgba(255, 255, 255, 0.03);
+  border-radius: 5px;
 }
 
 .rooms-detail-pane::-webkit-scrollbar-thumb {
-  background-color: rgba(255, 255, 255, 0.14);
-  border-radius: 3px;
+  background-color: rgba(148, 163, 184, 0.28);
+  border-radius: 5px;
+}
+
+.rooms-detail-pane::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(56, 189, 248, 0.58);
 }
 
 .rooms-rail.rooms-reordering .room-rail-item {

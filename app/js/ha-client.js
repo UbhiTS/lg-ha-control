@@ -762,12 +762,12 @@
 
   HAClient.prototype.getWeatherForecasts = function (entityId, callback) {
     if (!entityId) {
-      if (callback) { callback(null, { daily: [], hourly: [] }); }
+      if (callback) { callback(null, { daily: [], hourly: [], todayHistory: [] }); }
       return;
     }
     var self = this;
-    var out = { daily: [], hourly: [] };
-    var remaining = 2;
+    var out = { daily: [], hourly: [], todayHistory: [] };
+    var remaining = 3;
 
     function doneOne() {
       remaining--;
@@ -796,8 +796,78 @@
       });
     }
 
+    function fetchTodayHistory() {
+      var now = new Date();
+      var startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+      self.sendCommand({
+        type: 'history/history_during_period',
+        start_time: startOfDay.toISOString(),
+        end_time: now.toISOString(),
+        entity_ids: [entityId],
+        significant_changes_only: false,
+        minimal_response: false,
+        no_attributes: false
+      }, function (err, res) {
+        if (!err && res && res[entityId] && res[entityId].length > 0) {
+          var raw = res[entityId];
+          var curH = now.getHours();
+          var slots = {};
+          var lastKnownTemp = null;
+          var lastKnownCond = 'sunny';
+          for (var i = 0; i < raw.length; i++) {
+            var pt = raw[i];
+            var tsSec = pt.lu !== undefined ? pt.lu : pt.lc;
+            if (!tsSec) { continue; }
+            var dt = new Date(tsSec * 1000);
+            if (isNaN(dt.getTime())) { continue; }
+            var attrs = pt.a || {};
+            var tVal = attrs.temperature !== undefined ? parseFloat(attrs.temperature) : NaN;
+            if (isNaN(tVal)) { continue; }
+            var cond = pt.s || lastKnownCond;
+            lastKnownTemp = tVal;
+            lastKnownCond = cond;
+            if (dt.getFullYear() === now.getFullYear() && dt.getMonth() === now.getMonth() && dt.getDate() === now.getDate()) {
+              var hr = dt.getHours();
+              // Prefer the sample closest to the top of the hour (or earliest sample in that hour)
+              if (!slots[hr] || dt.getMinutes() < slots[hr].min) {
+                slots[hr] = { min: dt.getMinutes(), temp: tVal, cond: cond };
+              }
+            } else if (!slots[0]) {
+              slots[0] = { min: 0, temp: tVal, cond: cond };
+            }
+          }
+          var carryTemp = lastKnownTemp;
+          var carryCond = lastKnownCond;
+          for (var fh = 0; fh <= curH; fh++) {
+            if (slots[fh]) { carryTemp = slots[fh].temp; carryCond = slots[fh].cond; break; }
+          }
+          var histList = [];
+          for (var h = 0; h <= curH; h++) {
+            if (slots[h]) {
+              carryTemp = slots[h].temp;
+              carryCond = slots[h].cond;
+            }
+            if (carryTemp !== null) {
+              var slotDt = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, 0, 0, 0);
+              var isRain = /rain|pour|snow|hail|lightning/i.test(carryCond);
+              histList.push({
+                datetime: slotDt.toISOString(),
+                condition: carryCond,
+                temperature: carryTemp,
+                precipitation_probability: isRain ? 60 : 0,
+                isObserved: true
+              });
+            }
+          }
+          out.todayHistory = histList;
+        }
+        doneOne();
+      });
+    }
+
     fetchType('daily');
     fetchType('hourly');
+    fetchTodayHistory();
   };
 
   HAClient.prototype.getCameraStream = function (entityId, callback) {
