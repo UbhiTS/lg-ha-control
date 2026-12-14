@@ -689,6 +689,37 @@
     }
   };
 
+  HAClient.prototype.getYearlyMonthlyNetGrid = function (gridOutIds, gridInIds, yearsBack, callback) {
+    var ids = [];
+    var seen = {};
+    var raw = [].concat(gridOutIds || [], gridInIds || []);
+    for (var i = 0; i < raw.length; i++) {
+      if (raw[i] && !seen[raw[i]]) {
+        seen[raw[i]] = true;
+        ids.push(raw[i]);
+      }
+    }
+    if (!ids.length) {
+      if (callback) { callback(null, {}); }
+      return;
+    }
+    var now = new Date();
+    var startY = now.getFullYear() - (yearsBack || 5);
+    var startDt = new Date(startY, 0, 1, 0, 0, 0, 0);
+    this.sendCommand({
+      type: 'recorder/statistics_during_period',
+      start_time: startDt.toISOString(),
+      statistic_ids: ids,
+      period: 'month',
+      units: { energy: 'kWh' },
+      types: ['change']
+    }, function (err, res) {
+      if (callback) {
+        callback(err, (!err && res) ? res : {});
+      }
+    });
+  };
+
   HAClient.prototype.getCalendarEvents = function (calendarIds, startIso, endIso, callback) {
     if (!calendarIds || !calendarIds.length) {
       if (callback) { callback(null, {}); }

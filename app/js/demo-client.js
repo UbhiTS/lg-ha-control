@@ -457,6 +457,35 @@
     if (cb) { cb(null, out); }
   };
 
+  DemoHAClient.prototype.getYearlyMonthlyNetGrid = function (gridOutIds, gridInIds, yearsBack, cb) {
+    var curY = new Date().getFullYear();
+    var curM = new Date().getMonth();
+    var profiles = [
+      { y: curY, deltas: [-320, -140, 180, 420, 560, 490, 410, 290, 180, 40, -210, -140] },
+      { y: curY - 1, deltas: [-480, -290, 90, 310, 440, 380, 290, 190, 80, -60, -340, -490] },
+      { y: curY - 2, deltas: [-280, -90, 240, 510, 620, 540, 480, 350, 210, 90, -240, -390] },
+      { y: curY - 3, deltas: [-620, -410, -120, 180, 260, 120, -80, -140, 40, -110, -390, -520] },
+      { y: curY - 4, deltas: [-240, -80, 260, 480, 590, 460, 370, 310, 160, 70, -270, -440] }
+    ];
+    var expArr = [];
+    var impArr = [];
+    for (var i = 0; i < profiles.length; i++) {
+      var pr = profiles[i];
+      var maxM = pr.y === curY ? curM : 11;
+      for (var m = 0; m <= maxM; m++) {
+        var st = new Date(pr.y, m, 1, 8, 0, 0, 0).getTime();
+        var d = pr.deltas[m];
+        expArr.push({ start: st, change: d >= 0 ? (320 + d) : 220 });
+        impArr.push({ start: st, change: d >= 0 ? 320 : (220 - d) });
+      }
+    }
+    var res = {
+      'sensor.demo_energy_grid_export': expArr,
+      'sensor.demo_energy_grid_import': impArr
+    };
+    if (cb) { cb(null, res); }
+  };
+
   DemoHAClient.prototype.getWeatherForecasts = function (entityId, cb) {
     var now = new Date();
     var hourly = [];
