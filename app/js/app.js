@@ -5454,49 +5454,152 @@
   function buildAmbientRoomClimatesPanelHtml() {
     var rooms = getRoomClimateSummaries();
     if (!rooms || rooms.length === 0) { return ''; }
-    var maxRooms = Math.min(6, rooms.length);
-    var cardsHtml = '';
-    for (var ri = 0; ri < maxRooms; ri++) {
-      var rm = rooms[ri];
+    var maxRooms = Math.min(7, rooms.length);
+    var shown = rooms.slice(0, maxRooms);
+
+    // Detect Fahrenheit vs Celsius dynamically (100% generic across any HA locale)
+    var validTemps = [];
+    var sumT = 0;
+    for (var vi = 0; vi < shown.length; vi++) {
+      if (shown[vi].temp !== null && !isNaN(shown[vi].temp)) {
+        validTemps.push(shown[vi].temp);
+        sumT += shown[vi].temp;
+      }
+    }
+    var avgT = validTemps.length > 0 ? Math.round(sumT / validTemps.length) : null;
+    var isC = avgT !== null && avgT < 42;
+    var comfLo = isC ? 19 : 66;
+    var comfHi = isC ? 22.5 : 72;
+    var minS = isC ? 14 : 56;
+    var maxS = isC ? 28 : 80;
+    for (var ti = 0; ti < validTemps.length; ti++) {
+      if (validTemps[ti] - 2 < minS) { minS = Math.floor(validTemps[ti] - 2); }
+      if (validTemps[ti] + 2 > maxS) { maxS = Math.ceil(validTemps[ti] + 2); }
+    }
+    var span = Math.max(1, maxS - minS);
+    var pctOf = function (v) {
+      var p = ((v - minS) / span) * 100;
+      if (p < 0) { p = 0; }
+      if (p > 100) { p = 100; }
+      return p;
+    };
+
+    var comfLeftPct = pctOf(comfLo);
+    var comfWidthPct = Math.max(8, pctOf(comfHi) - comfLeftPct);
+
+    // Sort warmest to coolest for effortless at-a-glance comparison across all rooms
+    var sorted = shown.slice().sort(function (a, b) {
+      var ta = a.temp !== null ? a.temp : -999;
+      var tb = b.temp !== null ? b.temp : -999;
+      return tb - ta;
+    });
+
+    var rowsHtml = '';
+    for (var ri = 0; ri < sorted.length; ri++) {
+      var rm = sorted[ri];
       var tVal = rm.temp;
       var tColor = '#38bdf8';
-      var tBand = 'Cool';
       var tCls = 'cool';
-      if (tVal !== null) {
-        if (tVal >= 76) { tColor = '#fb7185'; tBand = 'Hot'; tCls = 'hot'; }
-        else if (tVal >= 72) { tColor = '#f59e0b'; tBand = 'Warm'; tCls = 'warm'; }
-        else if (tVal >= 66) { tColor = '#22c55e'; tBand = 'Optimal'; tCls = 'opt'; }
+      var deltaStr = '--';
+      var deltaCls = 'opt';
+      var barFillHtml = '';
+      var dotHtml = '';
+
+      if (tVal !== null && !isNaN(tVal)) {
+        var tCmp = isC ? (Math.round(tVal * 10) / 10) : Math.round(tVal);
+        var pVal = pctOf(tCmp);
+        if (tCmp >= (isC ? 24.5 : 76)) {
+          tColor = '#fb7185';
+          tCls = 'hot';
+          var dHot = Math.round(tCmp - comfHi);
+          deltaStr = '+' + Math.max(1, dHot) + '\u00B0';
+          deltaCls = 'hot';
+        } else if (tCmp > comfHi) {
+          tColor = '#f59e0b';
+          tCls = 'warm';
+          var dWarm = Math.round(tCmp - comfHi);
+          deltaStr = '+' + Math.max(1, dWarm) + '\u00B0';
+          deltaCls = 'warm';
+        } else if (tCmp >= comfLo) {
+          tColor = '#22c55e';
+          tCls = 'opt';
+          deltaStr = 'Ideal';
+          deltaCls = 'opt';
+        } else {
+          tColor = '#38bdf8';
+          tCls = 'cool';
+          var dCool = Math.round(comfLo - tCmp);
+          deltaStr = '-' + Math.max(1, dCool) + '\u00B0';
+          deltaCls = 'cool';
+        }
+
+        // Visual deviation bar connecting the room temp to the Comfort Zone edge when outside comfort
+        if (tCmp < comfLo) {
+          barFillHtml = '<div class="amb-rc-dev is-cool" style="left:' + pVal.toFixed(1) + '%;width:' + Math.max(1.5, comfLeftPct - pVal).toFixed(1) + '%;"></div>';
+        } else if (tCmp > comfHi) {
+          var comfRightPct = comfLeftPct + comfWidthPct;
+          barFillHtml = '<div class="amb-rc-dev is-' + tCls + '" style="left:' + comfRightPct.toFixed(1) + '%;width:' + Math.max(1.5, pVal - comfRightPct).toFixed(1) + '%;"></div>';
+        }
+        dotHtml = '<div class="amb-rc-dot is-' + tCls + '" style="left:' + pVal.toFixed(1) + '%;"></div>';
       }
 
       var humHtml = '';
-      if (rm.hum !== null) {
+      if (rm.hum !== null && !isNaN(rm.hum)) {
         var hPct = Math.max(0, Math.min(100, Math.round(rm.hum)));
         var hCol = hPct < 35 ? '#fbbf24' : (hPct <= 55 ? '#38bdf8' : '#818cf8');
-        humHtml =
-          '<div class="amb-rm-hum-plain">' +
-            '<i class="mdi mdi-water-percent" style="color:' + hCol + ';"></i>' +
-            '<span class="amb-rm-hum-num">' + hPct + '%</span>' +
-            '<span class="amb-rm-hum-lbl">Humidity</span>' +
-          '</div>';
+        humHtml = '<span class="amb-rc-hum"><i class="mdi mdi-water-percent" style="color:' + hCol + ';"></i>' + hPct + '%</span>';
       }
 
-      cardsHtml +=
-        '<div class="amb-room-card is-weather-mini">' +
-          '<div class="amb-rm-ring">' + buildRoomClimateRingSvg(tVal, tColor, true) + '</div>' +
-          '<div class="amb-rm-mini-info">' +
-            '<div class="amb-rm-head">' +
-              '<div class="amb-room-name">' + escapeHtml(rm.name) + '</div>' +
-              '<span class="amb-rm-badge ' + tCls + '">' + tBand + '</span>' +
+      rowsHtml +=
+        '<div class="amb-rc-row">' +
+          '<div class="amb-rc-name">' + escapeHtml(rm.name) + '</div>' +
+          '<div class="amb-rc-bar-col">' +
+            '<div class="amb-rc-track">' +
+              barFillHtml +
+              dotHtml +
             '</div>' +
+          '</div>' +
+          '<div class="amb-rc-vals">' +
+            '<span class="amb-rc-temp is-' + tCls + '">' + (tVal !== null ? (Math.round(tVal) + '\u00B0') : '--') + '</span>' +
+            '<span class="amb-rc-delta is-' + deltaCls + '">' + escapeHtml(deltaStr) + '</span>' +
             humHtml +
           '</div>' +
         '</div>';
     }
 
+    var scaleTicks = isC ? [14, 17, 19, 22.5, 25, 28] : [56, 61, 66, 72, 76, 80];
+    var ticksHtml = '';
+    for (var si = 0; si < scaleTicks.length; si++) {
+      var sv = scaleTicks[si];
+      if (sv < minS || sv > maxS) { continue; }
+      var isEdge = (sv === comfLo || sv === comfHi);
+      ticksHtml += '<span class="amb-rc-tick' + (isEdge ? ' is-comf' : '') + '" style="left:' + pctOf(sv).toFixed(1) + '%;">' + Math.round(sv) + '\u00B0</span>';
+    }
+
     return (
       '<div class="ambient-panel amb-weather-rooms-panel">' +
-        '<div class="amb-sub-title" style="margin:0 0 10px 0;">Indoor Room Climates</div>' +
-        '<div class="amb-room-grid is-weather-mini">' + cardsHtml + '</div>' +
+        '<div class="amb-rc-header">' +
+          '<div class="amb-sub-title" style="margin:0;">Indoor Room Climates</div>' +
+          '<div class="amb-rc-legend">' +
+            '<span class="amb-rc-comf-pill"><span class="amb-rc-comf-swatch"></span>Comfort ' + Math.round(comfLo) + '\u00B0\u2013' + Math.round(comfHi) + '\u00B0</span>' +
+            (avgT !== null ? '<span class="amb-rc-avg">Avg <strong>' + avgT + '\u00B0</strong></span>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="amb-rc-chart">' +
+          '<div class="amb-rc-band-layer">' +
+            '<div class="amb-rc-name-spacer"></div>' +
+            '<div class="amb-rc-band-track">' +
+              '<div class="amb-rc-comf-zone" style="left:' + comfLeftPct.toFixed(1) + '%;width:' + comfWidthPct.toFixed(1) + '%;"></div>' +
+            '</div>' +
+            '<div class="amb-rc-vals-spacer"></div>' +
+          '</div>' +
+          '<div class="amb-rc-rows">' + rowsHtml + '</div>' +
+        '</div>' +
+        '<div class="amb-rc-axis-row">' +
+          '<div class="amb-rc-name-spacer"></div>' +
+          '<div class="amb-rc-axis-track">' + ticksHtml + '</div>' +
+          '<div class="amb-rc-vals-spacer"></div>' +
+        '</div>' +
       '</div>'
     );
   }
@@ -5504,7 +5607,6 @@
   function buildAmbientHomeSlideHtml(now, fullDateStr) {
     var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     var shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    var dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     var y = now.getFullYear();
     var m = now.getMonth();
     var todayDate = now.getDate();
@@ -5517,125 +5619,108 @@
     var firstDay = new Date(y, m, 1).getDay();
     var daysInMonth = new Date(y, m + 1, 0).getDate();
     var daysInPrev = new Date(y, m, 0).getDate();
-    var byDate = calendarMonthCache.byDate || {};
+    var totalRows = (firstDay + daysInMonth) <= 35 ? 5 : 6;
+    var totalCells = totalRows * 7;
     var cells = [];
 
     for (var p = firstDay - 1; p >= 0; p--) {
       var pd = daysInPrev - p;
       var pm = m === 0 ? 11 : m - 1;
       var py = m === 0 ? y - 1 : y;
-      cells.push({ num: pd, other: true, today: false, dk: makeKey(py, pm, pd) });
+      cells.push({ num: pd, mo: pm, other: true, today: false, dk: makeKey(py, pm, pd) });
     }
     for (var d = 1; d <= daysInMonth; d++) {
-      cells.push({ num: d, other: false, today: d === todayDate, dk: makeKey(y, m, d) });
+      cells.push({ num: d, mo: m, other: false, today: d === todayDate, dk: makeKey(y, m, d) });
     }
     var nextDay = 1;
     var nm = m === 11 ? 0 : m + 1;
     var ny = m === 11 ? y + 1 : y;
-    while (cells.length < 42) {
-      cells.push({ num: nextDay, other: true, today: false, dk: makeKey(ny, nm, nextDay) });
+    while (cells.length < totalCells) {
+      cells.push({ num: nextDay, mo: nm, other: true, today: false, dk: makeKey(ny, nm, nextDay) });
       nextDay++;
     }
 
-    var firstDk = cells[0].dk;
-    var lastDk = cells[cells.length - 1].dk;
     var todayDk = makeKey(y, m, todayDate);
 
-    // Build spacious 50%-width Monthly Calendar grid
+    // Group all cached calendar events by YYYY-MM-DD so each day box renders its events directly inside
+    var allEvs = calendarMonthCache.allEvents || [];
+    var eventsByDk = {};
+    for (var ei = 0; ei < allEvs.length; ei++) {
+      var ev = allEvs[ei];
+      if (!ev || !ev.dk) { continue; }
+      if (!eventsByDk[ev.dk]) { eventsByDk[ev.dk] = []; }
+      eventsByDk[ev.dk].push(ev);
+    }
+
+    var maxChipsPerCell = totalRows === 5 ? 3 : 2;
     var gridHtml =
       '<div class="amb-cal-dow-row">' +
-        '<div>Su</div><div>Mo</div><div>Tu</div><div>We</div><div>Th</div><div>Fr</div><div>Sa</div>' +
+        '<div class="is-wknd">Sunday</div><div>Monday</div><div>Tuesday</div><div>Wednesday</div><div>Thursday</div><div>Friday</div><div class="is-wknd">Saturday</div>' +
       '</div>';
-    for (var r = 0; r < 6; r++) {
+
+    for (var r = 0; r < totalRows; r++) {
       gridHtml += '<div class="amb-cal-week-row">';
       for (var c = 0; c < 7; c++) {
         var cell = cells[r * 7 + c];
-        var evInfo = byDate[cell.dk];
-        var cls = 'amb-cal-cell' + (cell.other ? ' is-other' : '') + (cell.today ? ' is-today' : '') + (evInfo && evInfo.holiday && !cell.other ? ' is-holiday' : '');
-        var icoHtml = '';
-        if (evInfo) {
-          if (evInfo.birthday) { icoHtml += '<i class="mdi mdi-gift-outline ccal-ic-bday"></i>'; }
-          if (evInfo.family) { icoHtml += '<i class="mdi mdi-home-heart ccal-ic-fam"></i>'; }
-          if (evInfo.holiday && !evInfo.birthday && !evInfo.family) { icoHtml += '<span class="amb-cal-hol-dot"></span>'; }
+        var dayEvs = eventsByDk[cell.dk] || [];
+        var isPast = cell.dk < todayDk && !cell.other;
+        var isWknd = (c === 0 || c === 6);
+        var cls = 'amb-cal-cell' +
+          (cell.other ? ' is-other' : '') +
+          (cell.today ? ' is-today' : '') +
+          (isPast ? ' is-past' : '') +
+          (isWknd ? ' is-wknd' : '') +
+          (dayEvs.length > 0 ? ' has-evs' : '');
+
+        var numLabel = (cell.other && cell.num === 1) ? (shortMonths[cell.mo] + ' 1') : ('' + cell.num);
+
+        var chipsHtml = '';
+        var showCount = Math.min(dayEvs.length, maxChipsPerCell);
+        for (var ci = 0; ci < showCount; ci++) {
+          var item = dayEvs[ci];
+          var kCls = item.kind || 'family';
+          var kIcon = kCls === 'birthday' ? 'mdi-gift-outline' : (kCls === 'holiday' ? 'mdi-star-four-points' : 'mdi-calendar-blank');
+          var tPrefix = (item.timeLbl && item.timeLbl !== 'All Day') ? ('<span class="amb-cal-ev-t">' + escapeHtml(item.timeLbl) + '</span>') : '';
+          chipsHtml +=
+            '<div class="amb-cal-ev-chip ' + kCls + '">' +
+              '<i class="mdi ' + kIcon + '"></i>' +
+              tPrefix +
+              '<span class="amb-cal-ev-txt">' + escapeHtml(item.summary) + '</span>' +
+            '</div>';
         }
+        if (dayEvs.length > maxChipsPerCell) {
+          chipsHtml += '<div class="amb-cal-ev-more">+' + (dayEvs.length - maxChipsPerCell) + ' more</div>';
+        }
+
         gridHtml +=
           '<div class="' + cls + '">' +
-            '<div class="amb-cal-num">' + cell.num + '</div>' +
-            '<div class="amb-cal-icons">' + icoHtml + '</div>' +
+            '<div class="amb-cal-cell-head">' +
+              '<span class="amb-cal-num">' + escapeHtml(numLabel) + '</span>' +
+              (cell.today ? '<span class="amb-cal-today-tag">TODAY</span>' : '') +
+            '</div>' +
+            '<div class="amb-cal-cell-evs">' + chipsHtml + '</div>' +
           '</div>';
       }
       gridHtml += '</div>';
     }
 
-    // Collect ALL events falling within the exact 42 visible calendar dates
-    var allEvs = calendarMonthCache.allEvents || [];
-    var visibleEvs = [];
-    for (var ei = 0; ei < allEvs.length; ei++) {
-      var ev = allEvs[ei];
-      if (ev.dk >= firstDk && ev.dk <= lastDk) {
-        visibleEvs.push(ev);
-      }
-    }
-
-    var evListHtml = '';
-    if (visibleEvs.length === 0) {
-      evListHtml = '<div class="amb-ev-empty"><i class="mdi mdi-calendar-check-outline"></i><div>No scheduled events for these dates</div></div>';
-    } else {
-      var useTwoCol = visibleEvs.length > 8;
-      evListHtml = '<div class="amb-ev-list' + (useTwoCol ? ' is-two-col' : '') + '">';
-      var limitEv = useTwoCol ? 16 : 8;
-      for (var vi = 0; vi < visibleEvs.length && vi < limitEv; vi++) {
-        var item = visibleEvs[vi];
-        var dp = item.dk.split('-');
-        var evDt = new Date(parseInt(dp[0], 10), parseInt(dp[1], 10) - 1, parseInt(dp[2], 10));
-        var moLbl = shortMonths[evDt.getMonth()];
-        var dyNum = evDt.getDate();
-        var dowLbl = dayNames[evDt.getDay()];
-        var isTod = item.dk === todayDk;
-        var isPast = item.dk < todayDk;
-        var kCls = item.kind || 'family';
-        var kIcon = kCls === 'birthday' ? 'mdi-gift-outline' : (kCls === 'holiday' ? 'mdi-star-four-points' : 'mdi-calendar-star');
-        evListHtml +=
-          '<div class="amb-ev-card ' + kCls + (isTod ? ' is-today' : '') + (isPast ? ' is-past' : '') + '">' +
-            '<div class="amb-ev-date-box">' +
-              '<span class="amb-ev-mo">' + escapeHtml(moLbl) + '</span>' +
-              '<strong class="amb-ev-dy">' + dyNum + '</strong>' +
-            '</div>' +
-            '<div class="amb-ev-main">' +
-              '<div class="amb-ev-title">' + escapeHtml(item.summary) + '</div>' +
-              '<div class="amb-ev-meta">' +
-                '<span>' + escapeHtml(dowLbl + ' \u00B7 ' + (item.timeLbl || 'All Day')) + '</span>' +
-                (item.calName ? ('<span class="amb-ev-cal">\u00B7 ' + escapeHtml(item.calName) + '</span>') : '') +
-              '</div>' +
-            '</div>' +
-            '<div class="amb-ev-right">' +
-              (isTod ? '<span class="amb-ev-today-pill">TODAY</span>' : '') +
-              '<i class="mdi ' + kIcon + ' amb-ev-ico ' + kCls + '"></i>' +
-            '</div>' +
-          '</div>';
-      }
-      evListHtml += '</div>';
-    }
-
-    var rangeLbl = shortMonths[parseInt(firstDk.slice(5, 7), 10) - 1] + ' ' + parseInt(firstDk.slice(8, 10), 10) +
-      ' \u2013 ' + shortMonths[parseInt(lastDk.slice(5, 7), 10) - 1] + ' ' + parseInt(lastDk.slice(8, 10), 10);
-
     return (
-      '<div class="ambient-split-2">' +
-        '<div class="ambient-panel amb-cal-half">' +
-          '<div class="amb-cal-header">' +
-            '<div class="amb-cal-month-title">' + escapeHtml(months[m] + ' ' + y) + '</div>' +
+      '<div class="ambient-panel amb-cal-full">' +
+        '<div class="amb-cal-header">' +
+          '<div class="amb-cal-month-title">' +
+            '<i class="mdi mdi-calendar-month" style="color:#38bdf8;margin-right:12px;"></i>' +
+            escapeHtml(months[m] + ' ' + y) +
+          '</div>' +
+          '<div class="amb-cal-head-right">' +
+            '<div class="amb-cal-legend">' +
+              '<span><i class="amb-cal-leg-dot family"></i>Family</span>' +
+              '<span><i class="amb-cal-leg-dot birthday"></i>Birthdays</span>' +
+              '<span><i class="amb-cal-leg-dot holiday"></i>Holidays</span>' +
+            '</div>' +
             '<div class="amb-cal-today-badge">' + escapeHtml(fullDateStr) + '</div>' +
           '</div>' +
-          '<div class="amb-cal-grid-wrap">' + gridHtml + '</div>' +
         '</div>' +
-        '<div class="ambient-panel amb-events-half">' +
-          '<div class="amb-cal-header">' +
-            '<div class="amb-cal-month-title"><i class="mdi mdi-calendar-text" style="color:#38bdf8;margin-right:10px;"></i>Events (' + visibleEvs.length + ')</div>' +
-            '<div class="amb-cal-today-badge">' + escapeHtml(rangeLbl) + '</div>' +
-          '</div>' +
-          evListHtml +
-        '</div>' +
+        '<div class="amb-cal-grid-wrap">' + gridHtml + '</div>' +
       '</div>'
     );
   }
