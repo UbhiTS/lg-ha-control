@@ -1,0 +1,83 @@
+name: Build & Release webOS IPK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build ES5-Verified IPK & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install LG webOS CLI (@webos-tools/cli)
+        run: npm install -g @webos-tools/cli
+
+      - name: Read app metadata from app/appinfo.json
+        id: meta
+        run: |
+          APP_ID=$(node -p "require('./app/appinfo.json').id")
+          APP_VERSION=$(node -p "require('./app/appinfo.json').version")
+          echo "app_id=${APP_ID}" >> "$GITHUB_OUTPUT"
+          echo "version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "ipk_name=${APP_ID}_${APP_VERSION}_all.ipk" >> "$GITHUB_OUTPUT"
+
+      - name: Validate pure ES5 & build clean generic IPK
+        run: node scripts/build-store-ipk.js
+
+      - name: Generate SHA-256 checksum
+        working-directory: dist/store
+        run: |
+          IPK="${{ steps.meta.outputs.ipk_name }}"
+          test -f "$IPK"
+          sha256sum "$IPK" > "${IPK}.sha256"
+          cat "${IPK}.sha256"
+
+      - name: Upload IPK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lg-ha-control-${{ steps.meta.outputs.tag }}
+          path: |
+            dist/store/${{ steps.meta.outputs.ipk_name }}
+            dist/store/${{ steps.meta.outputs.ipk_name }}.sha256
+          retention-days: 90
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          IPK_PATH: dist/store/${{ steps.meta.outputs.ipk_name }}
+          SHA_PATH: dist/store/${{ steps.meta.outputs.ipk_name }}.sha256
+        run: |
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing release $TAG..."
+            gh release upload "$TAG" "$IPK_PATH" "$SHA_PATH" --clobber
+            gh release edit "$TAG" --notes "Latest build for **v${VERSION}** (commit \`${GITHUB_SHA::7}\`): ${COMMIT_MSG}"
+          else
+            echo "Creating new release $TAG..."
+            gh release create "$TAG" "$IPK_PATH" "$SHA_PATH" \
+              --title "Home Assistant for LG webOS ${TAG}" \
+              --generate-notes
+          fi

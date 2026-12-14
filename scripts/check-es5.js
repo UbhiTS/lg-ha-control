@@ -16,6 +16,10 @@ const files = [
 let hasError = false;
 for (const rel of files) {
   const full = path.join(appDir, rel);
+  if (rel === 'config.js' && !fs.existsSync(full)) {
+    console.log(rel, '-> skipped (optional local config)');
+    continue;
+  }
   const src = fs.readFileSync(full, 'utf8');
   try {
     new Function(src);
@@ -30,6 +34,11 @@ for (const rel of files) {
   if (src.indexOf('`') !== -1) warns.push('template-literal');
   if (/\bclass\s+[A-Za-z_]/.test(src)) warns.push('class');
   if (/\basync\s+function/.test(src)) warns.push('async');
-  console.log(rel, '-> syntax OK,', warns.length ? 'ES6 WARNING: ' + warns.join(', ') : 'pure ES5');
+  if (warns.length && rel !== 'config.js') {
+    console.error(rel, '-> ES6 ERROR (must be pure ES5 for webOS 3.5+):', warns.join(', '));
+    hasError = true;
+  } else {
+    console.log(rel, '-> syntax OK,', warns.length ? 'ES6 WARNING: ' + warns.join(', ') : 'pure ES5');
+  }
 }
 if (hasError) process.exit(1);
