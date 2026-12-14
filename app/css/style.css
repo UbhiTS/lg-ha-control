@@ -6962,71 +6962,101 @@ button, input {
   font-size: 13px;
 }
 
+.amb-net-metrics-pair {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.amb-net-main-block {
+  -webkit-flex: 1.25;
+  flex: 1.25;
+  min-width: 0;
+}
+
 .amb-net-hero-val {
-  font-size: 52px;
+  font-size: 48px;
   font-weight: 700;
   color: #ffffff;
-  line-height: 1.08;
-  margin: 10px 0 14px 0;
+  line-height: 1.05;
   letter-spacing: -0.5px;
+  white-space: nowrap;
 }
 
 .amb-net-hero-val.is-export { color: #4ade80; }
 .amb-net-hero-val.is-import { color: #fda4af; }
 
-.amb-net-hero-splits {
-  display: -webkit-flex;
-  display: flex;
-  margin: 0 -5px;
-}
-
-.amb-net-chip {
-  -webkit-flex: 1;
-  flex: 1;
-  margin: 0 5px;
-  padding: 9px 11px;
-  border-radius: 14px;
-  background-color: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  display: -webkit-flex;
-  display: flex;
-  -webkit-align-items: center;
-  align-items: center;
+.amb-net-split-line {
+  margin-top: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #94a3b8;
   white-space: nowrap;
 }
 
-.amb-net-chip.sp {
-  background-color: rgba(34, 197, 94, 0.12);
-  border-color: rgba(74, 222, 128, 0.30);
+.amb-net-split-line .exp { color: #86efac; }
+.amb-net-split-line .imp { color: #7dd3fc; }
+.amb-net-split-line .sep { margin: 0 8px; color: #475569; }
+
+.amb-net-divider {
+  width: 1px;
+  height: 76px;
+  background-color: rgba(255, 255, 255, 0.11);
+  margin: 0 22px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
 }
 
-.amb-net-chip .mdi {
-  font-size: 17px;
-  margin-right: 5px;
+.amb-net-sp-block {
+  -webkit-flex: 0.9;
+  flex: 0.9;
+  min-width: 132px;
 }
 
-.amb-net-chip.sp .mdi  { color: #4ade80; }
-.amb-net-chip.exp .mdi { color: #4ade80; }
-.amb-net-chip.imp .mdi { color: #38bdf8; }
-
-.amb-net-chip span {
-  font-size: 12px;
-  color: #94a3b8;
-  margin-right: 6px;
-}
-
-.amb-net-chip strong {
-  font-size: 16px;
+.amb-net-sp-val {
+  font-size: 46px;
   font-weight: 700;
-  color: #f8fafc;
-  margin-left: auto;
+  color: #2dd4bf;
+  line-height: 1.02;
 }
 
-.amb-net-chip.sp strong { color: #86efac; }
+.amb-net-sp-val span {
+  font-size: 24px;
+  font-weight: 600;
+  color: #99f6e4;
+  margin-left: 2px;
+}
+
+.amb-net-sp-lbl {
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: #94a3b8;
+  margin-top: 5px;
+}
+
+.amb-net-sp-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 4px;
+  background-color: rgba(148, 163, 184, 0.16);
+  margin-top: 8px;
+  overflow: hidden;
+}
+
+.amb-net-sp-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: -webkit-linear-gradient(90deg, #2dd4bf 0%, #22c55e 100%);
+  background: linear-gradient(90deg, #2dd4bf 0%, #22c55e 100%);
+}
 
 .amb-net-hero-dial {
-  -webkit-flex: 0 0 330px;
-  flex: 0 0 330px;
+  -webkit-flex: 0 0 320px;
+  flex: 0 0 320px;
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: center;

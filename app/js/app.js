@@ -2727,8 +2727,14 @@
       '</svg>';
 
     if (wideMode) {
-      var spHtml = eSnap.selfPoweredPct !== null
-        ? '<div class="amb-net-chip sp"><i class="mdi mdi-leaf"></i><span>Self-Powered</span><strong>' + Math.round(eSnap.selfPoweredPct) + '%</strong></div>'
+      var spPct = eSnap.selfPoweredPct !== null ? Math.max(0, Math.min(100, Math.round(eSnap.selfPoweredPct))) : null;
+      var spColHtml = spPct !== null
+        ? ('<div class="amb-net-divider"></div>' +
+           '<div class="amb-net-sp-block">' +
+             '<div class="amb-net-sp-val">' + spPct + '<span>%</span></div>' +
+             '<div class="amb-net-sp-lbl">Self-Powered</div>' +
+             '<div class="amb-net-sp-bar"><div class="amb-net-sp-fill" style="width:' + spPct + '%;"></div></div>' +
+           '</div>')
         : '';
       return (
         '<div class="amb-net-hero">' +
@@ -2737,11 +2743,16 @@
               '<span class="amb-net-hero-kicker">' + escapeHtml(titleTxt) + '</span>' +
               '<span class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</span>' +
             '</div>' +
-            '<div class="amb-net-hero-val' + netCls + '">' + escapeHtml(netStr) + '</div>' +
-            '<div class="amb-net-hero-splits">' +
-              spHtml +
-              '<div class="amb-net-chip exp"><i class="mdi mdi-arrow-up"></i><span>Export</span><strong>' + exp.toFixed(1) + '</strong></div>' +
-              '<div class="amb-net-chip imp"><i class="mdi mdi-arrow-down"></i><span>Import</span><strong>' + imp.toFixed(1) + '</strong></div>' +
+            '<div class="amb-net-metrics-pair">' +
+              '<div class="amb-net-main-block">' +
+                '<div class="amb-net-hero-val' + netCls + '">' + escapeHtml(netStr) + '</div>' +
+                '<div class="amb-net-split-line">' +
+                  '<span class="exp">\u2191 ' + exp.toFixed(1) + '</span>' +
+                  '<span class="sep">\u00B7</span>' +
+                  '<span class="imp">\u2193 ' + imp.toFixed(1) + ' ' + unit + '</span>' +
+                '</div>' +
+              '</div>' +
+              spColHtml +
             '</div>' +
           '</div>' +
           '<div class="amb-net-hero-dial">' + svgHtml + '</div>' +
