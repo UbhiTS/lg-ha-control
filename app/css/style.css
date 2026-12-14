@@ -6283,7 +6283,7 @@ button, input {
 
 /* ==================== THIS DATE IN PAST YEARS (v2.4.0) ==================== */
 .cockpit-kpi-card.is-yoy {
-  padding: 12px 15px 10px 15px;
+  padding: 11px 14px 8px 14px;
 }
 
 .ckpi-yoy-list {
@@ -6295,7 +6295,7 @@ button, input {
   justify-content: space-between;
   -webkit-flex: 1;
   flex: 1;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .ckpi-yoy-row {
@@ -6303,13 +6303,26 @@ button, input {
   display: flex;
   -webkit-align-items: center;
   align-items: center;
-  margin: 2px 0;
-  font-size: 13px;
-  line-height: 1.25;
+  padding: 1px 5px;
+  margin: 0 -5px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.ckpi-yoy-row.is-today {
+  background-color: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  padding: 2px 5px;
+  margin-bottom: 2px;
+}
+
+.ckpi-yoy-row.is-today .ckpi-yoy-yr {
+  color: #7dd3fc;
 }
 
 .ckpi-yoy-yr {
-  width: 38px;
+  width: 35px;
   -webkit-flex-shrink: 0;
   flex-shrink: 0;
   font-weight: 700;
@@ -6319,14 +6332,14 @@ button, input {
 .ckpi-yoy-bar {
   -webkit-flex: 1;
   flex: 1;
-  height: 9px;
-  border-radius: 5px;
+  height: 8px;
+  border-radius: 4px;
   background-color: rgba(148, 163, 184, 0.12);
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: center;
   align-items: center;
-  margin: 0 8px;
+  margin: 0 7px;
   overflow: hidden;
 }
 

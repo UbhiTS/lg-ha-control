@@ -2228,17 +2228,35 @@
       }
     }
 
+    var displayRows = [];
+    if (hasTodayGrid || eSnap.solarKwh !== null) {
+      displayRows.push({
+        year: now.getFullYear(),
+        isToday: true,
+        solar: eSnap.solarKwh || 0,
+        net: todayNet
+      });
+    }
+    var pastLimit = Math.min(5, rows.length);
+    for (var p = 0; p < pastLimit; p++) {
+      displayRows.push({
+        year: rows[p].year,
+        isToday: false,
+        solar: rows[p].solar,
+        net: rows[p].net
+      });
+    }
+
     var listHtml = '<div class="ckpi-yoy-list">';
-    var limit = Math.min(5, rows.length);
-    for (var r = 0; r < limit; r++) {
-      var row = rows[r];
+    for (var r = 0; r < displayRows.length; r++) {
+      var row = displayRows[r];
       var isExp = row.net > 0.05;
       var isImp = row.net < -0.05;
       var pct = Math.min(100, Math.max(6, Math.round((Math.abs(row.net) / maxAbs) * 100)));
       var netStr = (isExp ? '+' : (isImp ? '-' : '')) + Math.abs(row.net).toFixed(1);
       var cls = isExp ? 'is-export' : (isImp ? 'is-import' : '');
       listHtml +=
-        '<div class="ckpi-yoy-row">' +
+        '<div class="ckpi-yoy-row' + (row.isToday ? ' is-today' : '') + '">' +
           '<span class="ckpi-yoy-yr">' + row.year + '</span>' +
           '<div class="ckpi-yoy-bar">' +
             '<div class="ckpi-yoy-half left">' + (isImp ? '<div class="ckpi-yoy-fill imp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
