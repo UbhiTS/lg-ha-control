@@ -7631,6 +7631,314 @@ button, input {
   color: #86efac;
 }
 
+/* Ambient Calendar & Events Slide (50/50 split) */
+.amb-cal-half,
+.amb-events-half {
+  padding: 28px 32px;
+}
+
+.amb-cal-header {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  margin-bottom: 22px;
+}
+
+.amb-cal-month-title {
+  font-size: 30px;
+  font-weight: 700;
+  color: #f8fafc;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.amb-cal-today-badge {
+  padding: 6px 16px;
+  border-radius: 16px;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  font-size: 16px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.amb-cal-grid-wrap {
+  -webkit-flex: 1;
+  flex: 1;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+}
+
+.amb-cal-dow-row {
+  display: -webkit-flex;
+  display: flex;
+  margin-bottom: 10px;
+}
+
+.amb-cal-dow-row > div {
+  -webkit-flex: 1;
+  flex: 1;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #94a3b8;
+}
+
+.amb-cal-week-row {
+  -webkit-flex: 1;
+  flex: 1;
+  display: -webkit-flex;
+  display: flex;
+}
+
+.amb-cal-cell {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 4px;
+  border-radius: 16px;
+  background-color: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+}
+
+.amb-cal-cell.is-other {
+  opacity: 0.34;
+}
+
+.amb-cal-cell.is-today {
+  background-color: rgba(56, 189, 248, 0.18);
+  border: 2px solid #38bdf8;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.28);
+}
+
+.amb-cal-cell.is-holiday .amb-cal-num {
+  color: #a78bfa;
+}
+
+.amb-cal-num {
+  font-size: 26px;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.1;
+}
+
+.amb-cal-cell.is-today .amb-cal-num {
+  color: #ffffff;
+}
+
+.amb-cal-icons {
+  height: 22px;
+  margin-top: 4px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+}
+
+.amb-cal-icons .mdi {
+  font-size: 19px;
+  margin: 0 2px;
+}
+
+.amb-cal-hol-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #a78bfa;
+}
+
+/* Events List Panel */
+.amb-ev-list {
+  -webkit-flex: 1;
+  flex: 1;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+}
+
+.amb-ev-list.is-two-col {
+  -webkit-flex-direction: row;
+  flex-direction: row;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  -webkit-align-content: flex-start;
+  align-content: flex-start;
+  margin: -6px;
+}
+
+.amb-ev-card {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 13px 18px;
+  border-radius: 18px;
+  margin-bottom: 10px;
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 4px solid #38bdf8;
+}
+
+.amb-ev-list.is-two-col .amb-ev-card {
+  width: 48.4%;
+  margin: 6px 0.8%;
+  padding: 11px 14px;
+}
+
+.amb-ev-card.birthday { border-left-color: #fb7185; }
+.amb-ev-card.holiday  { border-left-color: #a78bfa; }
+.amb-ev-card.family   { border-left-color: #2dd4bf; }
+
+.amb-ev-card.is-today {
+  background-color: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.42);
+  border-left-color: #38bdf8;
+}
+
+.amb-ev-card.is-past {
+  opacity: 0.56;
+}
+
+.amb-ev-date-box {
+  width: 58px;
+  height: 54px;
+  border-radius: 13px;
+  background-color: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  margin-right: 16px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.amb-ev-card.is-today .amb-ev-date-box {
+  background-color: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.48);
+}
+
+.amb-ev-mo {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: #94a3b8;
+}
+
+.amb-ev-card.is-today .amb-ev-mo { color: #7dd3fc; }
+
+.amb-ev-dy {
+  font-size: 22px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.05;
+}
+
+.amb-ev-main {
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
+}
+
+.amb-ev-title {
+  font-size: 19px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.amb-ev-meta {
+  font-size: 14px;
+  color: #94a3b8;
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.amb-ev-cal {
+  margin-left: 6px;
+  color: #64748b;
+}
+
+.amb-ev-right {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  margin-left: 12px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.amb-ev-today-pill {
+  padding: 3px 9px;
+  border-radius: 9px;
+  background-color: rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  margin-right: 10px;
+}
+
+.amb-ev-ico {
+  font-size: 24px;
+  color: #38bdf8;
+}
+
+.amb-ev-ico.birthday { color: #fb7185; }
+.amb-ev-ico.holiday  { color: #a78bfa; }
+.amb-ev-ico.family   { color: #2dd4bf; }
+
+.amb-ev-empty {
+  -webkit-flex: 1;
+  flex: 1;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  color: #64748b;
+  font-size: 20px;
+}
+
+.amb-ev-empty .mdi {
+  font-size: 48px;
+  margin-bottom: 12px;
+  opacity: 0.5;
+}
+
 .amb-cs-item.hum strong { color: #38bdf8; }
 
 .amb-cal-wrap {

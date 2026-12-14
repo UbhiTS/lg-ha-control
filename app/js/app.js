@@ -89,7 +89,7 @@
   var stats24hCache = {};
   var stats24hFetchedAt = 0;
   var stats24hFetching = false;
-  var calendarMonthCache = { monthKey: '', byDate: {}, upcoming: [], fetchedAt: 0 };
+  var calendarMonthCache = { monthKey: '', byDate: {}, upcoming: [], allEvents: [], fetchedAt: 0 };
   var calendarFetching = false;
   var ambientActive = false;
   var ambientOpenedAt = 0;
@@ -2098,15 +2098,19 @@
       if (!err && resp) {
         var byDate = {};
         var upcoming = [];
+        var allRaw = [];
         var todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
         for (var cid in resp) {
           if (!resp.hasOwnProperty(cid) || !resp[cid] || !resp[cid].events) { continue; }
           var evs = resp[cid].events;
+          var calState = client && client.states ? client.states[cid] : null;
+          var calName = calState ? getFriendlyName(calState) : cid.replace(/^calendar\./, '').replace(/_/g, ' ');
           var kind = /birthday/i.test(cid) ? 'birthday' : (/holiday/i.test(cid) ? 'holiday' : 'family');
           for (var i = 0; i < evs.length; i++) {
             var ev = evs[i];
             if (!ev || !ev.start) { continue; }
-            var dk = String(ev.start).slice(0, 10);
+            var startRaw = String(ev.start);
+            var dk = startRaw.slice(0, 10);
             if (!byDate[dk]) { byDate[dk] = { birthday: false, holiday: false, family: false, titles: [] }; }
             byDate[dk][kind] = true;
             if (ev.summary && byDate[dk].titles.indexOf(ev.summary) === -1) {
@@ -2115,21 +2119,36 @@
             var parts = dk.split('-');
             if (parts.length === 3) {
               var evMs = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10)).getTime();
-              if (!isNaN(evMs) && evMs >= todayMidnight) {
-                upcoming.push({ ms: evMs, dk: dk, summary: ev.summary || 'Event', kind: kind });
+              if (!isNaN(evMs)) {
+                var timeLbl = startRaw.length > 10 ? formatShortTime(startRaw) : 'All Day';
+                var evObj = { ms: evMs, dk: dk, summary: ev.summary || 'Event', kind: kind, calName: calName, timeLbl: timeLbl };
+                allRaw.push(evObj);
+                if (evMs >= todayMidnight) {
+                  upcoming.push(evObj);
+                }
               }
             }
           }
         }
         upcoming.sort(function (a, b) { return a.ms - b.ms; });
+        allRaw.sort(function (a, b) { return a.ms - b.ms; });
         var dedup = [];
         var seen = {};
         for (var u = 0; u < upcoming.length; u++) {
           var uk = upcoming[u].dk + '|' + upcoming[u].summary;
           if (!seen[uk]) { seen[uk] = true; dedup.push(upcoming[u]); }
         }
-        calendarMonthCache = { monthKey: mKey, byDate: byDate, upcoming: dedup, fetchedAt: new Date().getTime() };
-        if (initialBootDone && activeTab === 'home') { renderCurrentTab(true); }
+        var dedupAll = [];
+        var seenAll = {};
+        for (var a = 0; a < allRaw.length; a++) {
+          var ak = allRaw[a].dk + '|' + allRaw[a].summary;
+          if (!seenAll[ak]) { seenAll[ak] = true; dedupAll.push(allRaw[a]); }
+        }
+        calendarMonthCache = { monthKey: mKey, byDate: byDate, upcoming: dedup, allEvents: dedupAll, fetchedAt: new Date().getTime() };
+        if (initialBootDone) {
+          if (ambientActive) { renderAmbientMode(); }
+          else if (activeTab === 'home') { renderCurrentTab(true); }
+        }
       }
       if (onDone) { onDone(); }
     });
@@ -5236,115 +5255,139 @@
   }
 
   function buildAmbientHomeSlideHtml(now, fullDateStr) {
-    var allLights = getLightEntities();
-    var onLightNames = [];
-    for (var li = 0; li < allLights.length; li++) {
-      if (allLights[li].state === 'on') { onLightNames.push(getFriendlyName(allLights[li])); }
+    var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    var shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var y = now.getFullYear();
+    var m = now.getMonth();
+    var todayDate = now.getDate();
+
+    function makeKey(yr, mo, dy) {
+      var mm = mo + 1;
+      return yr + '-' + (mm < 10 ? '0' + mm : '' + mm) + '-' + (dy < 10 ? '0' + dy : '' + dy);
     }
 
-    var allFans = getFanEntities();
-    var onFanNames = [];
-    for (var fi = 0; fi < allFans.length; fi++) {
-      if (allFans[fi].state === 'on') { onFanNames.push(getFriendlyName(allFans[fi])); }
+    var firstDay = new Date(y, m, 1).getDay();
+    var daysInMonth = new Date(y, m + 1, 0).getDate();
+    var daysInPrev = new Date(y, m, 0).getDate();
+    var byDate = calendarMonthCache.byDate || {};
+    var cells = [];
+
+    for (var p = firstDay - 1; p >= 0; p--) {
+      var pd = daysInPrev - p;
+      var pm = m === 0 ? 11 : m - 1;
+      var py = m === 0 ? y - 1 : y;
+      cells.push({ num: pd, other: true, today: false, dk: makeKey(py, pm, pd) });
+    }
+    for (var d = 1; d <= daysInMonth; d++) {
+      cells.push({ num: d, other: false, today: d === todayDate, dk: makeKey(y, m, d) });
+    }
+    var nextDay = 1;
+    var nm = m === 11 ? 0 : m + 1;
+    var ny = m === 11 ? y + 1 : y;
+    while (cells.length < 42) {
+      cells.push({ num: nextDay, other: true, today: false, dk: makeKey(ny, nm, nextDay) });
+      nextDay++;
     }
 
-    var allClimates = getClimateEntities();
-    var onHvacNames = [];
-    for (var ci = 0; ci < allClimates.length; ci++) {
-      var cst = allClimates[ci];
-      if (cst.state && cst.state !== 'off' && cst.state !== 'unavailable' && cst.state !== 'unknown') {
-        onHvacNames.push(getFriendlyName(cst) + ' (' + cst.state + ')');
-      }
-    }
+    var firstDk = cells[0].dk;
+    var lastDk = cells[cells.length - 1].dk;
+    var todayDk = makeKey(y, m, todayDate);
 
-    var allCovers = getCoverEntities();
-    var allLocks = getLockEntities();
-    var allSensors = getDoorWindowSensors();
-    var openNames = [];
-    for (var cv = 0; cv < allCovers.length; cv++) { if (allCovers[cv].state === 'open' || allCovers[cv].state === 'opening') { openNames.push(getFriendlyName(allCovers[cv])); } }
-    for (var lk = 0; lk < allLocks.length; lk++) { if (allLocks[lk].state === 'unlocked') { openNames.push(getFriendlyName(allLocks[lk])); } }
-    for (var ds = 0; ds < allSensors.length; ds++) { if (allSensors[ds].state === 'on') { openNames.push(getFriendlyName(allSensors[ds])); } }
-
-    // Active Lights/Fans/HVAC pills
-    var activeChips = '';
-    for (var al = 0; al < onLightNames.length && al < 8; al++) {
-      activeChips += '<div class="amb-act-pill light"><i class="mdi mdi-lightbulb-on"></i>' + escapeHtml(onLightNames[al]) + '</div>';
-    }
-    for (var af = 0; af < onFanNames.length && af < 4; af++) {
-      activeChips += '<div class="amb-act-pill fan"><i class="mdi mdi-fan"></i>' + escapeHtml(onFanNames[af]) + '</div>';
-    }
-    for (var ah = 0; ah < onHvacNames.length && ah < 4; ah++) {
-      activeChips += '<div class="amb-act-pill hvac"><i class="mdi mdi-thermostat"></i>' + escapeHtml(onHvacNames[ah]) + '</div>';
-    }
-    if (!activeChips) {
-      activeChips = '<div class="amb-act-empty"><i class="mdi mdi-check-circle-outline"></i>All lights, fans, and thermostats are off</div>';
-    }
-
-    // Open Doors / Windows / Security pills
-    var secChips = '';
-    for (var op = 0; op < openNames.length && op < 10; op++) {
-      secChips += '<div class="amb-act-pill open"><i class="mdi mdi-door-open"></i>' + escapeHtml(openNames[op]) + '</div>';
-    }
-    if (!secChips) {
-      secChips = '<div class="amb-act-empty ok"><i class="mdi mdi-shield-check"></i>All doors, windows, and locks are closed &amp; secured</div>';
-    }
-
-    // Residents presence & phone battery cards
-    var pplCards = '';
-    if (client && client.states) {
-      for (var pid in client.states) {
-        if (!client.states.hasOwnProperty(pid) || getDomain(pid) !== 'person') { continue; }
-        var pst = client.states[pid];
-        if (!pst || pst.state === 'unavailable' || pst.state === 'unknown') { continue; }
-        var isHome = pst.state === 'home';
-        var pName = getFriendlyName(pst);
-        var pLoc = isHome ? 'At Home' : (pst.state === 'not_home' ? 'Away' : pst.state);
-        var batTxt = '';
-        var srcTracker = pst.attributes && pst.attributes.source;
-        if (srcTracker) {
-          var baseKey = srcTracker.replace(/^device_tracker\./, '');
-          var batSt = client.states['sensor.' + baseKey + '_battery_level'];
-          if (batSt && batSt.state && !isNaN(parseFloat(batSt.state))) {
-            batTxt = Math.round(parseFloat(batSt.state)) + '%';
-          }
+    // Build spacious 50%-width Monthly Calendar grid
+    var gridHtml =
+      '<div class="amb-cal-dow-row">' +
+        '<div>Su</div><div>Mo</div><div>Tu</div><div>We</div><div>Th</div><div>Fr</div><div>Sa</div>' +
+      '</div>';
+    for (var r = 0; r < 6; r++) {
+      gridHtml += '<div class="amb-cal-week-row">';
+      for (var c = 0; c < 7; c++) {
+        var cell = cells[r * 7 + c];
+        var evInfo = byDate[cell.dk];
+        var cls = 'amb-cal-cell' + (cell.other ? ' is-other' : '') + (cell.today ? ' is-today' : '') + (evInfo && evInfo.holiday && !cell.other ? ' is-holiday' : '');
+        var icoHtml = '';
+        if (evInfo) {
+          if (evInfo.birthday) { icoHtml += '<i class="mdi mdi-gift-outline ccal-ic-bday"></i>'; }
+          if (evInfo.family) { icoHtml += '<i class="mdi mdi-home-heart ccal-ic-fam"></i>'; }
+          if (evInfo.holiday && !evInfo.birthday && !evInfo.family) { icoHtml += '<span class="amb-cal-hol-dot"></span>'; }
         }
-        pplCards +=
-          '<div class="amb-ppl-card' + (isHome ? ' is-home' : '') + '">' +
-            '<div class="amb-ppl-avatar">' + escapeHtml(pName.charAt(0).toUpperCase()) + '</div>' +
-            '<div class="amb-ppl-info">' +
-              '<div class="amb-ppl-name">' + escapeHtml(pName) + '</div>' +
-              '<div class="amb-ppl-loc">' + escapeHtml(pLoc) + '</div>' +
-            '</div>' +
-            (batTxt ? '<div class="amb-ppl-bat"><i class="mdi mdi-battery-70"></i>' + escapeHtml(batTxt) + '</div>' : '') +
-            '<div class="amb-ppl-status">' + (isHome ? 'HOME' : 'AWAY') + '</div>' +
+        gridHtml +=
+          '<div class="' + cls + '">' +
+            '<div class="amb-cal-num">' + cell.num + '</div>' +
+            '<div class="amb-cal-icons">' + icoHtml + '</div>' +
           '</div>';
       }
+      gridHtml += '</div>';
     }
 
-    return (
-      '<div class="ambient-split-2 amb-home-split">' +
-        '<div class="ambient-panel amb-home-left">' +
-          '<div>' +
-            '<div class="amb-sub-title" style="margin-top:0;">Home Status</div>' +
-            '<div class="amb-stat-row" style="margin-bottom:20px;">' +
-              '<div class="amb-stat-chip' + (onLightNames.length > 0 ? ' solar' : '') + '"><span>Lights On</span><strong>' + onLightNames.length + ' / ' + allLights.length + '</strong></div>' +
-              '<div class="amb-stat-chip"><span>Fans On</span><strong>' + onFanNames.length + '</strong></div>' +
-              '<div class="amb-stat-chip"><span>HVAC Active</span><strong>' + onHvacNames.length + '</strong></div>' +
-              '<div class="amb-stat-chip' + (openNames.length > 0 ? ' alert' : ' bat') + '"><span>Security</span><strong>' + (openNames.length > 0 ? (openNames.length + ' Open') : 'All Closed') + '</strong></div>' +
+    // Collect ALL events falling within the exact 42 visible calendar dates
+    var allEvs = calendarMonthCache.allEvents || [];
+    var visibleEvs = [];
+    for (var ei = 0; ei < allEvs.length; ei++) {
+      var ev = allEvs[ei];
+      if (ev.dk >= firstDk && ev.dk <= lastDk) {
+        visibleEvs.push(ev);
+      }
+    }
+
+    var evListHtml = '';
+    if (visibleEvs.length === 0) {
+      evListHtml = '<div class="amb-ev-empty"><i class="mdi mdi-calendar-check-outline"></i><div>No scheduled events for these dates</div></div>';
+    } else {
+      var useTwoCol = visibleEvs.length > 8;
+      evListHtml = '<div class="amb-ev-list' + (useTwoCol ? ' is-two-col' : '') + '">';
+      var limitEv = useTwoCol ? 16 : 8;
+      for (var vi = 0; vi < visibleEvs.length && vi < limitEv; vi++) {
+        var item = visibleEvs[vi];
+        var dp = item.dk.split('-');
+        var evDt = new Date(parseInt(dp[0], 10), parseInt(dp[1], 10) - 1, parseInt(dp[2], 10));
+        var moLbl = shortMonths[evDt.getMonth()];
+        var dyNum = evDt.getDate();
+        var dowLbl = dayNames[evDt.getDay()];
+        var isTod = item.dk === todayDk;
+        var isPast = item.dk < todayDk;
+        var kCls = item.kind || 'family';
+        var kIcon = kCls === 'birthday' ? 'mdi-gift-outline' : (kCls === 'holiday' ? 'mdi-star-four-points' : 'mdi-calendar-star');
+        evListHtml +=
+          '<div class="amb-ev-card ' + kCls + (isTod ? ' is-today' : '') + (isPast ? ' is-past' : '') + '">' +
+            '<div class="amb-ev-date-box">' +
+              '<span class="amb-ev-mo">' + escapeHtml(moLbl) + '</span>' +
+              '<strong class="amb-ev-dy">' + dyNum + '</strong>' +
             '</div>' +
+            '<div class="amb-ev-main">' +
+              '<div class="amb-ev-title">' + escapeHtml(item.summary) + '</div>' +
+              '<div class="amb-ev-meta">' +
+                '<span>' + escapeHtml(dowLbl + ' \u00B7 ' + (item.timeLbl || 'All Day')) + '</span>' +
+                (item.calName ? ('<span class="amb-ev-cal">\u00B7 ' + escapeHtml(item.calName) + '</span>') : '') +
+              '</div>' +
+            '</div>' +
+            '<div class="amb-ev-right">' +
+              (isTod ? '<span class="amb-ev-today-pill">TODAY</span>' : '') +
+              '<i class="mdi ' + kIcon + ' amb-ev-ico ' + kCls + '"></i>' +
+            '</div>' +
+          '</div>';
+      }
+      evListHtml += '</div>';
+    }
+
+    var rangeLbl = shortMonths[parseInt(firstDk.slice(5, 7), 10) - 1] + ' ' + parseInt(firstDk.slice(8, 10), 10) +
+      ' \u2013 ' + shortMonths[parseInt(lastDk.slice(5, 7), 10) - 1] + ' ' + parseInt(lastDk.slice(8, 10), 10);
+
+    return (
+      '<div class="ambient-split-2">' +
+        '<div class="ambient-panel amb-cal-half">' +
+          '<div class="amb-cal-header">' +
+            '<div class="amb-cal-month-title">' + escapeHtml(months[m] + ' ' + y) + '</div>' +
+            '<div class="amb-cal-today-badge">' + escapeHtml(fullDateStr) + '</div>' +
           '</div>' +
-          '<div class="amb-pulse-section">' +
-            '<div class="amb-sub-title" style="margin:0 0 10px 0;">Active Right Now</div>' +
-            '<div class="amb-act-wrap">' + activeChips + '</div>' +
-          '</div>' +
-          '<div class="amb-pulse-section">' +
-            '<div class="amb-sub-title" style="margin:0 0 10px 0;">Doors, Windows &amp; Locks</div>' +
-            '<div class="amb-act-wrap">' + secChips + '</div>' +
-          '</div>' +
-          (pplCards ? '<div class="amb-pulse-section"><div class="amb-sub-title" style="margin:0 0 10px 0;">Residents</div><div class="amb-ppl-row">' + pplCards + '</div></div>' : '') +
+          '<div class="amb-cal-grid-wrap">' + gridHtml + '</div>' +
         '</div>' +
-        '<div class="ambient-panel amb-cal-wrap">' +
-          buildCockpitCalendarHtml(now, fullDateStr) +
+        '<div class="ambient-panel amb-events-half">' +
+          '<div class="amb-cal-header">' +
+            '<div class="amb-cal-month-title"><i class="mdi mdi-calendar-text" style="color:#38bdf8;margin-right:10px;"></i>Events (' + visibleEvs.length + ')</div>' +
+            '<div class="amb-cal-today-badge">' + escapeHtml(rangeLbl) + '</div>' +
+          '</div>' +
+          evListHtml +
         '</div>' +
       '</div>'
     );
@@ -5396,7 +5439,7 @@
       clock: 'Clock & Pulse',
       energy: 'Energy & Past Years',
       weather: 'Weather & Sky',
-      home: 'Home & Calendar'
+      home: 'Calendar & Events'
     };
 
     var bodyHtml = '';
