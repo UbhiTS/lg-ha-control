@@ -2618,16 +2618,25 @@
 
     // Positive = net exported (right, green); Negative = net imported (left, coral/blue)
     var net = exp - imp;
-    var ratio = 0;
+    var maxScale = 20;
     if (hasDay) {
-      var tot = exp + imp;
-      if (tot > 0.05) { ratio = net / tot; }
-    } else if (eSnap.gridKw !== null) {
-      var scale = Math.max(5, Math.abs(eSnap.gridKw));
-      ratio = (-eSnap.gridKw) / scale;
+      var refMag = Math.max(Math.abs(net) * 1.15, Math.max(exp, imp) * 0.85, 10);
+      var scales = [10, 20, 30, 40, 50, 60, 80, 100, 120, 150, 200];
+      maxScale = scales[scales.length - 1];
+      for (var si = 0; si < scales.length; si++) {
+        if (scales[si] >= refMag) { maxScale = scales[si]; break; }
+      }
+    } else {
+      var kwMag = Math.max(Math.abs(net) * 1.15, 4);
+      var kwScales = [4, 6, 8, 10, 12, 16, 20];
+      maxScale = kwScales[kwScales.length - 1];
+      for (var ki = 0; ki < kwScales.length; ki++) {
+        if (kwScales[ki] >= kwMag) { maxScale = kwScales[ki]; break; }
+      }
     }
-    if (ratio < -0.96) { ratio = -0.96; }
-    if (ratio > 0.96) { ratio = 0.96; }
+    var ratio = net / maxScale;
+    if (ratio < -0.97) { ratio = -0.97; }
+    if (ratio > 0.97) { ratio = 0.97; }
 
     var isExp = net > 0.05;
     var isImp = net < -0.05;
@@ -2640,12 +2649,12 @@
     var netStr = (isExp ? '+' : (isImp ? '-' : '')) + netAbs.toFixed(1) + ' ' + unit;
     var splitStr = '\u2191 ' + exp.toFixed(1) + ' \u00B7 \u2193 ' + imp.toFixed(1) + ' ' + unit;
 
-    // Semi-circular analog dial SVG (pure ES5 math, sized generously for card geometry)
+    // Semi-circular analog dial SVG with outer calibrated scale numerals (-max, -half, 0, +half, +max)
     var uid = wideMode ? 'ngW' : 'ngH';
     var cx = wideMode ? 170 : 120;
-    var cy = wideMode ? 138 : 96;
-    var r = wideMode ? 110 : 77;
-    var sw = wideMode ? 17 : 13;
+    var cy = wideMode ? 148 : 104;
+    var r = wideMode ? 94 : 64;
+    var sw = wideMode ? 15 : 11;
     var rad = (1 - ratio) * (Math.PI / 2);
 
     function pt(radius, angleRad) {
@@ -2677,29 +2686,61 @@
       var aRad = (deg * Math.PI) / 180;
       var isMajor = (deg % 45 === 0);
       var isCenter = (deg === 90);
-      var rIn = isCenter ? (r - (wideMode ? 24 : 18)) : (isMajor ? (r - (wideMode ? 20 : 15)) : (r - (wideMode ? 15 : 12)));
-      var rOut = r - (wideMode ? 10 : 8);
+      var rIn = isCenter ? (r - (wideMode ? 21 : 15)) : (isMajor ? (r - (wideMode ? 18 : 13)) : (r - (wideMode ? 13 : 10)));
+      var rOut = r - (wideMode ? 8.5 : 6.5);
       var t1 = pt(rIn, aRad);
       var t2 = pt(rOut, aRad);
-      var tCol = isCenter ? '#ffffff' : (isMajor ? 'rgba(226,232,240,0.72)' : 'rgba(148,163,184,0.34)');
-      var tW = isCenter ? (wideMode ? '3' : '2.4') : (isMajor ? (wideMode ? '2.2' : '1.8') : '1.2');
+      var tCol = isCenter ? '#ffffff' : (isMajor ? 'rgba(226,232,240,0.82)' : 'rgba(148,163,184,0.36)');
+      var tW = isCenter ? (wideMode ? '2.8' : '2.2') : (isMajor ? (wideMode ? '2.1' : '1.6') : '1.1');
       ticksHtml += '<line x1="' + t1.x.toFixed(1) + '" y1="' + t1.y.toFixed(1) + '" x2="' + t2.x.toFixed(1) + '" y2="' + t2.y.toFixed(1) + '" stroke="' + tCol + '" stroke-width="' + tW + '" stroke-linecap="round"/>';
     }
 
-    var tip = pt(r - (wideMode ? 11 : 8), rad);
-    var tail = pt(wideMode ? 18 : 13, rad + Math.PI);
-    var sideL = pt(wideMode ? 5.6 : 4.4, rad + (Math.PI / 2));
-    var sideR = pt(wideMode ? 5.6 : 4.4, rad - (Math.PI / 2));
+    // Calibrated numeric scale labels cleanly outside the arc so the needle never overlaps any number
+    var halfScale = maxScale / 2;
+    var numTicks = [
+      { deg: 180, txt: '-' + maxScale, col: '#fda4af', anchor: 'end' },
+      { deg: 135, txt: '-' + halfScale, col: '#cbd5e1', anchor: 'middle' },
+      { deg: 90,  txt: '0',            col: '#ffffff', anchor: 'middle' },
+      { deg: 45,  txt: '+' + halfScale, col: '#cbd5e1', anchor: 'middle' },
+      { deg: 0,   txt: '+' + maxScale, col: '#86efac', anchor: 'start' }
+    ];
+    var numsHtml = '';
+    var numFs = wideMode ? '14' : '11';
+    var rNum = r + (wideMode ? 23 : 17);
+    for (var ni = 0; ni < numTicks.length; ni++) {
+      var nt = numTicks[ni];
+      var nr = (nt.deg * Math.PI) / 180;
+      var np = pt(rNum, nr);
+      var nx = np.x;
+      var ny = np.y;
+      if (nt.deg === 180) {
+        nx = cx - r - (wideMode ? 13 : 10);
+        ny = cy + (wideMode ? 4 : 3.5);
+      } else if (nt.deg === 0) {
+        nx = cx + r + (wideMode ? 13 : 10);
+        ny = cy + (wideMode ? 4 : 3.5);
+      } else if (nt.deg === 90) {
+        ny = cy - r - (wideMode ? 19 : 14);
+      } else {
+        ny = np.y + (wideMode ? 4 : 3);
+      }
+      numsHtml += '<text x="' + nx.toFixed(1) + '" y="' + ny.toFixed(1) + '" text-anchor="' + nt.anchor + '" fill="' + nt.col + '" font-size="' + numFs + '" font-weight="700">' + nt.txt + '</text>';
+    }
+
+    var tip = pt(r - (wideMode ? 10 : 7.5), rad);
+    var tail = pt(wideMode ? 15 : 10, rad + Math.PI);
+    var sideL = pt(wideMode ? 4.8 : 3.8, rad + (Math.PI / 2));
+    var sideR = pt(wideMode ? 4.8 : 3.8, rad - (Math.PI / 2));
     var needlePts =
       tip.x.toFixed(1) + ',' + tip.y.toFixed(1) + ' ' +
       sideL.x.toFixed(1) + ',' + sideL.y.toFixed(1) + ' ' +
       tail.x.toFixed(1) + ',' + tail.y.toFixed(1) + ' ' +
       sideR.x.toFixed(1) + ',' + sideR.y.toFixed(1);
 
-    var vb = wideMode ? '26 4 288 162' : '22 5 196 108';
+    var vb = wideMode ? '22 14 296 168' : '12 10 216 122';
     var svgH = wideMode ? '174' : '116';
-    var lblY = wideMode ? '159' : '110';
-    var lblFs = wideMode ? '12.5' : '10.5';
+    var lblY = wideMode ? '175' : '126';
+    var lblFs = wideMode ? '12' : '10';
 
     var svgHtml =
       '<svg viewBox="' + vb + '" width="100%" height="' + svgH + '" preserveAspectRatio="xMidYMid meet">' +
@@ -2718,12 +2759,13 @@
         '<path d="M ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pRight.x.toFixed(1) + ' ' + pRight.y.toFixed(1) + '" fill="none" stroke="url(#' + uid + 'Exp)" stroke-width="' + sw + '" stroke-linecap="round" opacity="0.34"/>' +
         activeArc +
         ticksHtml +
+        numsHtml +
         '<text x="' + (cx - r + (wideMode ? 2 : 0)) + '" y="' + lblY + '" text-anchor="middle" fill="#fda4af" font-size="' + lblFs + '" font-weight="700" letter-spacing="0.7">IMPORT</text>' +
-        '<text x="' + cx + '" y="' + (wideMode ? '17' : '15') + '" text-anchor="middle" fill="#cbd5e1" font-size="' + (wideMode ? '13' : '11') + '" font-weight="700">0</text>' +
+        '<text x="' + cx + '" y="' + lblY + '" text-anchor="middle" fill="#64748b" font-size="' + (wideMode ? '11.5' : '9.5') + '" font-weight="700">' + escapeHtml(unit) + '</text>' +
         '<text x="' + (cx + r - (wideMode ? 2 : 0)) + '" y="' + lblY + '" text-anchor="middle" fill="#86efac" font-size="' + lblFs + '" font-weight="700" letter-spacing="0.7">EXPORT</text>' +
         '<polygon points="' + needlePts + '" fill="#ffffff"/>' +
-        '<circle cx="' + cx + '" cy="' + cy + '" r="' + (wideMode ? '11.5' : '9') + '" fill="#0f172a" stroke="' + activeColor + '" stroke-width="' + (wideMode ? '3.8' : '3') + '"/>' +
-        '<circle cx="' + cx + '" cy="' + cy + '" r="' + (wideMode ? '4.2' : '3.4') + '" fill="#ffffff"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="' + (wideMode ? '10' : '7.5') + '" fill="#0f172a" stroke="' + activeColor + '" stroke-width="' + (wideMode ? '3.4' : '2.6') + '"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="' + (wideMode ? '3.6' : '2.8') + '" fill="#ffffff"/>' +
       '</svg>';
 
     if (wideMode) {
@@ -5335,12 +5377,10 @@
         var hPct = Math.max(0, Math.min(100, Math.round(rm.hum)));
         var hCol = hPct < 35 ? '#fbbf24' : (hPct <= 55 ? '#38bdf8' : '#818cf8');
         humHtml =
-          '<div class="amb-rm-hum-wrap">' +
-            '<div class="amb-rm-hum-head"><span><i class="mdi mdi-water-percent" style="color:' + hCol + ';"></i>' + hPct + '%</span></div>' +
-            '<div class="amb-rm-hum-track">' +
-              '<div class="amb-rm-hum-ideal"></div>' +
-              '<div class="amb-rm-hum-fill" style="width:' + hPct + '%;background-color:' + hCol + ';"></div>' +
-            '</div>' +
+          '<div class="amb-rm-hum-plain">' +
+            '<i class="mdi mdi-water-percent" style="color:' + hCol + ';"></i>' +
+            '<span class="amb-rm-hum-num">' + hPct + '%</span>' +
+            '<span class="amb-rm-hum-lbl">Humidity</span>' +
           '</div>';
       }
 
@@ -5648,12 +5688,6 @@
       if (hvacLbl) { statusPillsHtml += '<div class="cockpit-pill ' + hvacCls + ' amb-status-pill"><i class="mdi ' + hvacIc + '"></i>' + escapeHtml(hvacLbl) + '</div>'; }
       if (homeRes > 0) { statusPillsHtml += '<div class="cockpit-pill home-ppl amb-status-pill"><i class="mdi mdi-account-group"></i>' + homeRes + ' Home</div>'; }
       var statusRowHtml = statusPillsHtml ? ('<div class="ambient-status-pills">' + statusPillsHtml + '</div>') : '';
-
-      dockHtml +=
-        '<div class="ambient-dock-card">' +
-          '<div class="ambient-dock-icon solar"><i class="mdi mdi-lightbulb-on"></i></div>' +
-          '<div><div class="ambient-dock-label">Lights</div><div class="ambient-dock-val">' + lOn + ' On</div><div class="ambient-dock-sub">' + allLights.length + ' total</div></div>' +
-        '</div>';
 
       if (openCovers > 0) {
         dockHtml +=

@@ -7583,6 +7583,34 @@ button, input {
   margin-left: 12px;
 }
 
+.amb-rm-hum-plain {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: baseline;
+  align-items: baseline;
+  margin-top: 2px;
+}
+
+.amb-rm-hum-plain .mdi {
+  font-size: 18px;
+  margin-right: 4px;
+  line-height: 1;
+}
+
+.amb-rm-hum-num {
+  font-size: 16px;
+  font-weight: 700;
+  color: #e2e8f0;
+  margin-right: 6px;
+}
+
+.amb-rm-hum-lbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  letter-spacing: 0.3px;
+}
+
 .amb-room-card.is-weather-mini .amb-rm-head {
   margin-bottom: 6px;
 }
