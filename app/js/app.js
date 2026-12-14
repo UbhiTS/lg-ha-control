@@ -4570,8 +4570,9 @@
       '</svg>';
 
     if (twinMode) {
+      var shortFullDate = shortMonths[fullDate.getMonth()] + ' ' + fullDate.getDate();
       var bigMoonSvg =
-        '<svg viewBox="0 0 68 68" width="92" height="92">' +
+        '<svg viewBox="0 0 68 68" width="82" height="82">' +
           '<defs>' +
             '<radialGradient id="moonLitGradAmb" cx="42%" cy="38%" r="65%">' +
               '<stop offset="0%" stop-color="#fef9c3"/>' +
@@ -4592,22 +4593,20 @@
         '</svg>';
 
       return (
-        '<div class="weather-moon-card is-amb-moon">' +
+        '<div class="weather-sun-top-card is-moon-twin">' +
           '<div class="wsun-top-head">' +
             '<div class="wsun-top-kicker is-moon"><i class="mdi mdi-moon-waning-crescent"></i>Moon Phase</div>' +
           '</div>' +
           '<div class="amb-moon-main">' +
             '<div class="amb-moon-disc">' + bigMoonSvg + '</div>' +
             '<div class="amb-moon-body">' +
-              '<div class="amb-moon-mid">' +
-                '<div class="wmoon-phase">' + escapeHtml(phaseName) + '</div>' +
-                '<div class="wmoon-sub">' + illum + '% illuminated \u00B7 Day ' + Math.max(1, Math.round(age)) + ' of 29</div>' +
-              '</div>' +
-              '<div class="amb-moon-foot">' +
-                '<div class="wmoon-full-pill"><i class="mdi mdi-moon-full"></i>Full Moon \u00B7 ' + escapeHtml(fullCountdown) + '</div>' +
-                '<span>New Moon: <strong>' + escapeHtml(newDateStr) + '</strong></span>' +
-              '</div>' +
+              '<div class="wmoon-phase">' + escapeHtml(phaseName) + '</div>' +
+              '<div class="wmoon-sub">' + illum + '% illuminated \u00B7 Day ' + Math.max(1, Math.round(age)) + ' of 29</div>' +
             '</div>' +
+          '</div>' +
+          '<div class="weather-sun-times">' +
+            '<span>Full Moon - <strong>' + escapeHtml(shortFullDate) + '</strong></span>' +
+            '<span>New Moon - <strong>' + escapeHtml(newDateStr) + '</strong></span>' +
           '</div>' +
         '</div>'
       );
