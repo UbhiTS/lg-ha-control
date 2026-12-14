@@ -2196,6 +2196,160 @@
     return sm[now.getMonth()] + ' ' + now.getDate();
   }
 
+  function buildPastYearsLineSvg(rowsDesc, opts) {
+    opts = opts || {};
+    var compact = !!opts.compact;
+    var showSolar = opts.showSolar !== false;
+    var W = opts.width || (compact ? 268 : 680);
+    var H = opts.height || (compact ? 116 : 230);
+    var uid = opts.uid || (compact ? 'yoyC' : 'yoyF');
+
+    // Reverse into chronological order (oldest -> newest / Today)
+    var pts = [];
+    for (var i = rowsDesc.length - 1; i >= 0; i--) {
+      pts.push(rowsDesc[i]);
+    }
+    if (pts.length === 0) { return ''; }
+
+    var padL = compact ? 18 : 44;
+    var padR = compact ? 18 : 26;
+    var padT = compact ? 22 : 28;
+    var padB = compact ? 20 : 28;
+    var plotW = W - padL - padR;
+    var plotH = H - padT - padB;
+
+    var minV = 0;
+    var maxV = 0;
+    for (var k = 0; k < pts.length; k++) {
+      if (pts[k].net < minV) { minV = pts[k].net; }
+      if (pts[k].net > maxV) { maxV = pts[k].net; }
+      if (showSolar && pts[k].solar > maxV) { maxV = pts[k].solar; }
+    }
+    var rawSpan = Math.max(10, maxV - minV);
+    maxV += rawSpan * 0.14;
+    minV -= (minV < 0 ? rawSpan * 0.16 : rawSpan * 0.08);
+    var span = Math.max(1, maxV - minV);
+
+    function mapX(idx) {
+      if (pts.length === 1) { return padL + plotW / 2; }
+      return padL + (idx / (pts.length - 1)) * plotW;
+    }
+    function mapY(val) {
+      return padT + ((maxV - val) / span) * plotH;
+    }
+
+    var yZero = mapY(0);
+    var netPtsStr = '';
+    var solPtsStr = '';
+    var netCoords = [];
+    var solCoords = [];
+    for (var j = 0; j < pts.length; j++) {
+      var cx = mapX(j);
+      var ny = mapY(pts[j].net);
+      var sy = mapY(pts[j].solar || 0);
+      netCoords.push({ x: cx, y: ny, row: pts[j] });
+      solCoords.push({ x: cx, y: sy, row: pts[j] });
+      netPtsStr += (j === 0 ? '' : ' ') + cx.toFixed(1) + ',' + ny.toFixed(1);
+      solPtsStr += (j === 0 ? '' : ' ') + cx.toFixed(1) + ',' + sy.toFixed(1);
+    }
+
+    // Soft shaded area between Net Grid line and Zero line
+    var netAreaPath = 'M ' + netCoords[0].x.toFixed(1) + ' ' + yZero.toFixed(1);
+    for (var a = 0; a < netCoords.length; a++) {
+      netAreaPath += ' L ' + netCoords[a].x.toFixed(1) + ' ' + netCoords[a].y.toFixed(1);
+    }
+    netAreaPath += ' L ' + netCoords[netCoords.length - 1].x.toFixed(1) + ' ' + yZero.toFixed(1) + ' Z';
+
+    // Horizontal reference grid (full mode) + Zero line
+    var gridHtml = '';
+    var expZoneH = Math.max(0, yZero - padT);
+    var impZoneH = Math.max(0, (padT + plotH) - yZero);
+    if (expZoneH > 2) {
+      gridHtml += '<rect x="' + padL + '" y="' + padT + '" width="' + plotW + '" height="' + expZoneH.toFixed(1) + '" fill="rgba(34,197,94,0.045)"/>';
+    }
+    if (impZoneH > 2) {
+      gridHtml += '<rect x="' + padL + '" y="' + yZero.toFixed(1) + '" width="' + plotW + '" height="' + impZoneH.toFixed(1) + '" fill="rgba(251,113,133,0.045)"/>';
+    }
+    if (!compact) {
+      var topLbl = Math.round(maxV);
+      var botLbl = Math.round(minV);
+      gridHtml +=
+        '<line x1="' + padL + '" y1="' + padT + '" x2="' + (W - padR) + '" y2="' + padT + '" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>' +
+        '<text x="' + (padL - 7) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#64748b" font-size="11" font-weight="600">' + (topLbl > 0 ? '+' : '') + topLbl + '</text>' +
+        '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (W - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>' +
+        '<text x="' + (padL - 7) + '" y="' + (padT + plotH + 4) + '" text-anchor="end" fill="#64748b" font-size="11" font-weight="600">' + botLbl + '</text>' +
+        '<text x="' + (padL - 7) + '" y="' + (yZero + 4).toFixed(1) + '" text-anchor="end" fill="#94a3b8" font-size="11" font-weight="700">0</text>';
+    }
+    gridHtml +=
+      '<line x1="' + padL + '" y1="' + yZero.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yZero.toFixed(1) + '" stroke="rgba(226,232,240,0.34)" stroke-width="1.2" stroke-dasharray="4 3"/>';
+
+    // Solar series (optional)
+    var solarHtml = '';
+    if (showSolar) {
+      solarHtml +=
+        '<polyline points="' + solPtsStr + '" fill="none" stroke="#fbbf24" stroke-width="' + (compact ? '1.6' : '2.2') + '" stroke-dasharray="' + (compact ? '3 3' : '5 3') + '" stroke-linecap="round" stroke-linejoin="round" opacity="' + (compact ? '0.72' : '0.88') + '"/>';
+      for (var si = 0; si < solCoords.length; si++) {
+        var sc = solCoords[si];
+        solarHtml += '<circle cx="' + sc.x.toFixed(1) + '" cy="' + sc.y.toFixed(1) + '" r="' + (compact ? '2.2' : '3.6') + '" fill="#fbbf24"/>';
+        if (!compact) {
+          var sLblY = Math.max(12, sc.y - 8);
+          if (Math.abs(sc.y - netCoords[si].y) < 18) { sLblY = Math.max(12, Math.min(sc.y, netCoords[si].y) - 12); }
+          solarHtml += '<text x="' + sc.x.toFixed(1) + '" y="' + sLblY.toFixed(1) + '" text-anchor="middle" fill="#fcd34d" font-size="11" font-weight="600">' + sc.row.solar.toFixed(0) + '\u2600</text>';
+        }
+      }
+    }
+
+    // Net Grid nodes, value labels & X-axis year labels
+    var nodesHtml = '';
+    for (var ni = 0; ni < netCoords.length; ni++) {
+      var nc = netCoords[ni];
+      var row = nc.row;
+      var isExp = row.net >= -0.05;
+      var dotCol = isExp ? '#4ade80' : '#fb7185';
+      var lblCol = row.isToday ? '#ffffff' : (isExp ? '#86efac' : '#fda4af');
+      var rDot = row.isToday ? (compact ? 4.8 : 6.2) : (compact ? 3.4 : 4.6);
+
+      // Vertical subtle guide under Today
+      if (row.isToday) {
+        nodesHtml += '<line x1="' + nc.x.toFixed(1) + '" y1="' + padT + '" x2="' + nc.x.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="rgba(56,189,248,0.28)" stroke-width="1.2" stroke-dasharray="2 2"/>';
+        nodesHtml += '<circle cx="' + nc.x.toFixed(1) + '" cy="' + nc.y.toFixed(1) + '" r="' + (compact ? '8.5' : '11') + '" fill="rgba(56,189,248,0.24)"/>';
+      }
+      nodesHtml += '<circle cx="' + nc.x.toFixed(1) + '" cy="' + nc.y.toFixed(1) + '" r="' + rDot + '" fill="' + dotCol + '" stroke="' + (row.isToday ? '#ffffff' : '#0b1222') + '" stroke-width="' + (row.isToday ? '2' : '1.4') + '"/>';
+
+      // Value label near dot (avoid overlapping the amber Solar line directly above)
+      var valStr = (row.net > 0.05 ? '+' : '') + (compact ? Math.round(row.net) : row.net.toFixed(1));
+      var placeAbove = isExp;
+      if (showSolar && solCoords[ni] && nc.y > solCoords[ni].y && (nc.y - solCoords[ni].y) < (compact ? 22 : 30)) {
+        placeAbove = false;
+      }
+      if (!placeAbove && nc.y > (padT + plotH - 12)) { placeAbove = true; }
+      var vy = placeAbove ? (nc.y - (row.isToday ? 10 : 8)) : (nc.y + (compact ? 13 : 18));
+      if (vy < 11) { vy = 11; }
+      if (vy > (padT + plotH + 4)) { vy = nc.y - 8; }
+      nodesHtml += '<text x="' + nc.x.toFixed(1) + '" y="' + vy.toFixed(1) + '" text-anchor="middle" fill="' + lblCol + '" font-size="' + (compact ? (row.isToday ? '10.5' : '9.5') : (row.isToday ? '13' : '12')) + '" font-weight="' + (row.isToday ? '800' : '700') + '">' + escapeHtml(valStr) + '</text>';
+
+      // X-axis year label
+      var yrLbl = compact ? ("'" + String(row.year).slice(-2)) : String(row.year);
+      nodesHtml += '<text x="' + nc.x.toFixed(1) + '" y="' + (H - 4) + '" text-anchor="middle" fill="' + (row.isToday ? '#7dd3fc' : '#94a3b8') + '" font-size="' + (compact ? '10.5' : '12.5') + '" font-weight="' + (row.isToday ? '800' : '600') + '">' + escapeHtml(yrLbl) + '</text>';
+    }
+
+    return (
+      '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" preserveAspectRatio="xMidYMid meet">' +
+        '<defs>' +
+          '<linearGradient id="' + uid + 'Area" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0%" stop-color="#38bdf8" stop-opacity="0.24"/>' +
+            '<stop offset="100%" stop-color="#38bdf8" stop-opacity="0.02"/>' +
+          '</linearGradient>' +
+        '</defs>' +
+        gridHtml +
+        '<path d="' + netAreaPath + '" fill="url(#' + uid + 'Area)"/>' +
+        solarHtml +
+        '<polyline points="' + netPtsStr + '" fill="none" stroke="#38bdf8" stroke-width="' + (compact ? '2.4' : '3') + '" stroke-linecap="round" stroke-linejoin="round"/>' +
+        nodesHtml +
+      '</svg>'
+    );
+  }
+
   function buildHomePastYearsCardHtml(eSnap, now) {
     var rows = energyHistoryCache || [];
     if (rows.length === 0) { return ''; }
@@ -2205,19 +2359,16 @@
     var hasTodayGrid = (eSnap.gridOutKwh !== null || eSnap.gridInKwh !== null);
     var todayNet = todayExp - todayImp;
 
-    var maxAbs = Math.max(5, Math.abs(todayNet));
     var sumPast = 0;
     var bestPast = -999999;
     for (var i = 0; i < rows.length; i++) {
-      var a = Math.abs(rows[i].net);
-      if (a > maxAbs) { maxAbs = a; }
       sumPast += rows[i].net;
       if (rows[i].net > bestPast) { bestPast = rows[i].net; }
     }
     var avgPast = sumPast / rows.length;
     var deltaAvg = todayNet - avgPast;
 
-    var badgeTxt = rows.length + '-Yr History';
+    var badgeTxt = rows.length + '-Yr Trend';
     var badgeCls = '';
     if (hasTodayGrid) {
       if (todayNet > bestPast + 0.05) {
@@ -2248,27 +2399,9 @@
       });
     }
 
-    var listHtml = '<div class="ckpi-yoy-list">';
-    for (var r = 0; r < displayRows.length; r++) {
-      var row = displayRows[r];
-      var isExp = row.net > 0.05;
-      var isImp = row.net < -0.05;
-      var pct = Math.min(100, Math.max(6, Math.round((Math.abs(row.net) / maxAbs) * 100)));
-      var netStr = (isExp ? '+' : (isImp ? '-' : '')) + Math.abs(row.net).toFixed(1);
-      var cls = isExp ? 'is-export' : (isImp ? 'is-import' : '');
-      listHtml +=
-        '<div class="ckpi-yoy-row' + (row.isToday ? ' is-today' : '') + '">' +
-          '<span class="ckpi-yoy-yr">' + row.year + '</span>' +
-          '<div class="ckpi-yoy-bar">' +
-            '<div class="ckpi-yoy-half left">' + (isImp ? '<div class="ckpi-yoy-fill imp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
-            '<div class="ckpi-yoy-zero"></div>' +
-            '<div class="ckpi-yoy-half right">' + (isExp ? '<div class="ckpi-yoy-fill exp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
-          '</div>' +
-          '<span class="ckpi-yoy-net ' + cls + '">' + escapeHtml(netStr) + '</span>' +
-          '<span class="ckpi-yoy-sol">' + (row.solar > 0.05 ? (row.solar.toFixed(0) + '\u2600') : '--') + '</span>' +
-        '</div>';
-    }
-    listHtml += '</div>';
+    var netCls = todayNet > 0.05 ? 'is-export' : (todayNet < -0.05 ? 'is-import' : '');
+    var todayNetStr = (todayNet > 0.05 ? '+' : (todayNet < -0.05 ? '-' : '')) + Math.abs(todayNet).toFixed(1) + ' kWh';
+    var avgStr = (avgPast >= 0 ? '+' : '') + avgPast.toFixed(1) + ' avg';
 
     return (
       '<div class="cockpit-kpi-card is-yoy focusable" data-focus-id="ckpi-yoy" data-jump="energy">' +
@@ -2276,7 +2409,11 @@
           '<div class="cockpit-kpi-label">' + escapeHtml(formatShortMonthDay(now)) + ' \u00B7 Past Years</div>' +
           '<div class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</div>' +
         '</div>' +
-        listHtml +
+        '<div class="ckpi-yoy-chart">' + buildPastYearsLineSvg(displayRows, { compact: true, showSolar: true, width: 266, height: 114, uid: 'homeYoy' }) + '</div>' +
+        '<div class="ckpi-yoy-foot">' +
+          '<span class="ckpi-yoy-foot-now">' + now.getFullYear() + ': <strong class="' + netCls + '">' + escapeHtml(todayNetStr) + '</strong></span>' +
+          '<span class="ckpi-yoy-foot-leg"><i class="ckpi-leg-dot net"></i>Net <i class="ckpi-leg-dot sol"></i>\u2600 \u00B7 ' + escapeHtml(avgStr) + '</span>' +
+        '</div>' +
       '</div>'
     );
   }
@@ -2312,11 +2449,7 @@
       });
     }
 
-    var maxAbs = 5;
     var sumPast = 0;
-    for (var m = 0; m < allRows.length; m++) {
-      if (Math.abs(allRows[m].net) > maxAbs) { maxAbs = Math.abs(allRows[m].net); }
-    }
     for (var p = 0; p < rows.length; p++) { sumPast += rows[p].net; }
     var avgPast = sumPast / rows.length;
 
@@ -2325,7 +2458,6 @@
       var item = allRows[r];
       var isExp = item.net > 0.05;
       var isImp = item.net < -0.05;
-      var pct = Math.min(100, Math.max(5, Math.round((Math.abs(item.net) / maxAbs) * 100)));
       var netCls = isExp ? 'is-export' : (isImp ? 'is-import' : '');
       var netStr = (isExp ? '+' : (isImp ? '-' : '')) + Math.abs(item.net).toFixed(1) + ' kWh';
       rowsHtml +=
@@ -2334,34 +2466,72 @@
             '<span>' + item.year + '</span>' +
             (item.isToday ? '<span class="eyoy-today-tag">TODAY</span>' : '') +
           '</div>' +
-          '<div class="eyoy-metric solar"><i class="mdi mdi-white-balance-sunny"></i>' + item.solar.toFixed(1) + ' kWh</div>' +
-          (compact ? '' : ('<div class="eyoy-metric exp"><i class="mdi mdi-arrow-up"></i>' + item.gridOut.toFixed(1) + ' kWh</div>')) +
-          (compact ? '' : ('<div class="eyoy-metric imp"><i class="mdi mdi-arrow-down"></i>' + item.gridIn.toFixed(1) + ' kWh</div>')) +
-          '<div class="eyoy-bar-wrap">' +
-            '<div class="ckpi-yoy-half left">' + (isImp ? '<div class="ckpi-yoy-fill imp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
-            '<div class="ckpi-yoy-zero"></div>' +
-            '<div class="ckpi-yoy-half right">' + (isExp ? '<div class="ckpi-yoy-fill exp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
-          '</div>' +
+          '<div class="eyoy-metric solar"><i class="mdi mdi-white-balance-sunny"></i>' + item.solar.toFixed(1) + '</div>' +
+          (compact ? '' : ('<div class="eyoy-metric exp"><i class="mdi mdi-arrow-up"></i>' + item.gridOut.toFixed(1) + '</div>')) +
+          (compact ? '' : ('<div class="eyoy-metric imp"><i class="mdi mdi-arrow-down"></i>' + item.gridIn.toFixed(1) + '</div>')) +
           '<div class="eyoy-net ' + netCls + '">' + escapeHtml(netStr) + '</div>' +
         '</div>';
     }
 
     var badgeText = rows.length + '-Yr Avg Net: ' + (avgPast >= 0 ? '+' : '') + avgPast.toFixed(1) + ' kWh';
+    var legendHtml =
+      '<div class="eyoy-chart-legend">' +
+        '<span><i class="ckpi-leg-dot net"></i>Net Grid (kWh)</span>' +
+        '<span><i class="ckpi-leg-dot sol"></i>Solar Generated (kWh)</span>' +
+        '<span class="eyoy-leg-hint">Above 0 = Export \u00B7 Below 0 = Import</span>' +
+      '</div>';
+
+    if (compact) {
+      // Ambient Energy Slide: Big line graph + compact chronological year pills aligned underneath
+      var pillsHtml = '<div class="eyoy-pill-strip">';
+      for (var cp = allRows.length - 1; cp >= 0; cp--) {
+        var ci = allRows[cp];
+        var cCls = ci.net > 0.05 ? 'is-export' : (ci.net < -0.05 ? 'is-import' : '');
+        var cNet = (ci.net > 0.05 ? '+' : (ci.net < -0.05 ? '-' : '')) + Math.abs(ci.net).toFixed(1);
+        pillsHtml +=
+          '<div class="eyoy-yr-pill' + (ci.isToday ? ' is-today' : '') + '">' +
+            '<div class="eyoy-pill-yr">' + ci.year + '</div>' +
+            '<div class="eyoy-pill-net ' + cCls + '">' + escapeHtml(cNet) + '</div>' +
+            '<div class="eyoy-pill-sol">' + ci.solar.toFixed(0) + '\u2600</div>' +
+          '</div>';
+      }
+      pillsHtml += '</div>';
+
+      return (
+        '<div class="energy-panel energy-yoy-panel is-compact">' +
+          '<div class="energy-panel-head" style="margin-bottom:10px;">' +
+            '<div class="energy-panel-title"><i class="mdi mdi-chart-line" style="color:#38bdf8;margin-right:8px;"></i>This Date in Past Years (' + escapeHtml(dateLbl) + ')</div>' +
+            '<div class="energy-panel-badge">' + escapeHtml(badgeText) + '</div>' +
+          '</div>' +
+          legendHtml +
+          '<div class="eyoy-chart-box">' + buildPastYearsLineSvg(allRows, { compact: false, showSolar: true, width: 760, height: 220, uid: 'ambYoy' }) + '</div>' +
+          pillsHtml +
+        '</div>'
+      );
+    }
+
     return (
-      '<div class="energy-panel energy-yoy-panel' + (compact ? ' is-compact' : '') + '">' +
+      '<div class="energy-panel energy-yoy-panel">' +
         '<div class="energy-panel-head">' +
-          '<div class="energy-panel-title"><i class="mdi mdi-history" style="color:#38bdf8;margin-right:8px;"></i>This Date in Past Years (' + escapeHtml(dateLbl) + ')</div>' +
+          '<div class="energy-panel-title"><i class="mdi mdi-chart-line" style="color:#38bdf8;margin-right:8px;"></i>This Date in Past Years (' + escapeHtml(dateLbl) + ')</div>' +
           '<div class="energy-panel-badge">' + escapeHtml(badgeText) + '</div>' +
         '</div>' +
-        '<div class="eyoy-head-row' + (compact ? ' is-compact' : '') + '">' +
-          '<div class="eyoy-yr">Year</div>' +
-          '<div class="eyoy-metric">Solar</div>' +
-          (compact ? '' : '<div class="eyoy-metric">Exported</div>') +
-          (compact ? '' : '<div class="eyoy-metric">Imported</div>') +
-          '<div class="eyoy-bar-wrap eyoy-bar-legend"><span>\u2190 Net Import</span><span>Net Export \u2192</span></div>' +
-          '<div class="eyoy-net" style="color:#94a3b8;">Net Grid</div>' +
+        '<div class="eyoy-split">' +
+          '<div class="eyoy-chart-col">' +
+            legendHtml +
+            '<div class="eyoy-chart-box">' + buildPastYearsLineSvg(allRows, { compact: false, showSolar: true, width: 780, height: 264, uid: 'engYoy' }) + '</div>' +
+          '</div>' +
+          '<div class="eyoy-table-col">' +
+            '<div class="eyoy-head-row">' +
+              '<div class="eyoy-yr">Year</div>' +
+              '<div class="eyoy-metric">Solar</div>' +
+              '<div class="eyoy-metric">Export</div>' +
+              '<div class="eyoy-metric">Import</div>' +
+              '<div class="eyoy-net" style="color:#94a3b8;">Net Grid</div>' +
+            '</div>' +
+            '<div class="eyoy-list">' + rowsHtml + '</div>' +
+          '</div>' +
         '</div>' +
-        '<div class="eyoy-list">' + rowsHtml + '</div>' +
       '</div>'
     );
   }
