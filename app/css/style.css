@@ -6438,8 +6438,17 @@ button, input {
   display: flex;
   -webkit-flex-direction: column;
   flex-direction: column;
-  -webkit-justify-content: space-between;
-  justify-content: space-between;
+  -webkit-justify-content: flex-start;
+  justify-content: flex-start;
+}
+
+.energy-yearly-panel.is-compact .eyoy-chart-box {
+  -webkit-flex: 1;
+  flex: 1;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
 }
 
 .energy-panel-badge.is-imp {
@@ -6507,6 +6516,23 @@ button, input {
   font-weight: 500;
   color: #64748b;
   padding: 0 6px 6px 6px;
+}
+
+.energy-yearly-panel.is-compact .eyoy-yr-legend {
+  -webkit-flex-wrap: nowrap;
+  flex-wrap: nowrap;
+  margin: 0 -4px 8px -4px;
+}
+
+.energy-yearly-panel.is-compact .eyoy-legend-pill {
+  padding: 4px 9px;
+  margin: 0 3px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.energy-yearly-panel.is-compact .eyoy-leg-note {
+  display: none;
 }
 
 .eyoy-chart-box {
@@ -6893,22 +6919,112 @@ button, input {
   margin-bottom: 18px;
 }
 
-.amb-gauge-box .cockpit-kpi-card {
-  margin: 0;
-  padding: 18px 24px 14px 24px;
-  border-radius: 24px;
+.amb-net-hero {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  padding: 20px 28px;
+  border-radius: 26px;
+  background: -webkit-linear-gradient(155deg, rgba(18, 27, 48, 0.82) 0%, rgba(9, 14, 27, 0.94) 100%);
+  background: linear-gradient(155deg, rgba(18, 27, 48, 0.82) 0%, rgba(9, 14, 27, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
-.amb-gauge-box .ckpi-gauge-wrap {
-  height: 152px;
+.amb-net-hero-left {
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
+  padding-right: 18px;
 }
 
-.amb-gauge-box .ckpi-gauge-net {
-  font-size: 28px;
+.amb-net-hero-head {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
 }
 
-.amb-gauge-box .ckpi-gauge-split {
+.amb-net-hero-kicker {
+  font-size: 15px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+  color: #94a3b8;
+  margin-right: 12px;
+}
+
+.amb-net-hero-head .cockpit-kpi-badge {
+  margin-top: 0;
+  padding: 3px 12px;
+  font-size: 13px;
+}
+
+.amb-net-hero-val {
+  font-size: 54px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.08;
+  margin: 10px 0 14px 0;
+  letter-spacing: -0.5px;
+}
+
+.amb-net-hero-val.is-export { color: #4ade80; }
+.amb-net-hero-val.is-import { color: #fda4af; }
+
+.amb-net-hero-splits {
+  display: -webkit-flex;
+  display: flex;
+  margin: 0 -6px;
+}
+
+.amb-net-chip {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 0 6px;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background-color: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.amb-net-chip .mdi {
+  font-size: 18px;
+  margin-right: 6px;
+}
+
+.amb-net-chip.exp .mdi { color: #4ade80; }
+.amb-net-chip.imp .mdi { color: #38bdf8; }
+
+.amb-net-chip span {
+  font-size: 13px;
+  color: #94a3b8;
+  margin-right: 8px;
+}
+
+.amb-net-chip strong {
   font-size: 16px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-left: auto;
+}
+
+.amb-net-hero-dial {
+  -webkit-flex: 0 0 360px;
+  flex: 0 0 360px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
 }
 
 /* Ambient Weather Slide */
@@ -6922,25 +7038,102 @@ button, input {
   display: flex;
   -webkit-align-items: center;
   align-items: center;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .amb-w-hero-txt {
-  margin-left: 26px;
+  margin-left: 22px;
 }
 
 .amb-w-big-temp {
-  font-size: 112px;
+  font-size: 92px;
   font-weight: 200;
   color: #ffffff;
   line-height: 0.95;
 }
 
 .amb-w-big-cond {
-  font-size: 30px;
+  font-size: 26px;
   font-weight: 500;
   color: #93c5fd;
-  margin-top: 8px;
+  margin-top: 6px;
+}
+
+.amb-w-hilo {
+  font-size: 19px;
+  font-weight: 600;
+  color: #cbd5e1;
+  margin-left: 12px;
+}
+
+.amb-w-indoor-pill {
+  margin-left: auto;
+  padding: 10px 16px;
+  border-radius: 16px;
+  background-color: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.30);
+  color: #bbf7d0;
+  font-size: 17px;
+  font-weight: 600;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.amb-w-indoor-pill .mdi {
+  font-size: 22px;
+  color: #4ade80;
+  margin-right: 8px;
+}
+
+.amb-w-metrics {
+  -webkit-flex-wrap: nowrap;
+  flex-wrap: nowrap;
+}
+
+.amb-w-metrics .amb-stat-chip {
+  padding: 10px 12px;
+}
+
+.amb-w-metrics .amb-stat-chip strong {
+  font-size: 19px;
+  white-space: nowrap;
+}
+
+.amb-w-chart-box {
+  width: 100%;
+  -webkit-flex: 1;
+  flex: 1;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  border-radius: 16px;
+  background-color: rgba(8, 13, 24, 0.50);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 10px 12px 6px 12px;
+  margin-bottom: 14px;
+}
+
+.amb-w-chart-box svg {
+  height: 158px !important;
+}
+
+.amb-d-pop {
+  width: 48px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #38bdf8;
+  text-align: center;
+}
+
+.amb-d-pop .mdi {
+  font-size: 13px;
+  margin-right: 1px;
 }
 
 .amb-hourly-strip {

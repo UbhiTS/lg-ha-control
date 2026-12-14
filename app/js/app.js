@@ -2457,15 +2457,15 @@
 
     return (
       '<div class="energy-panel energy-yearly-panel' + (compact ? ' is-compact' : '') + '">' +
-        '<div class="energy-panel-head" style="margin-bottom:' + (compact ? '10px' : '12px') + ';">' +
+        '<div class="energy-panel-head" style="margin-bottom:' + (compact ? '8px' : '12px') + ';">' +
           '<div class="energy-panel-title"><i class="mdi mdi-chart-line" style="color:#38bdf8;margin-right:8px;"></i>Full-Year Cumulative Net Grid (Jan \u2013 Dec)</div>' +
           '<div class="energy-panel-badge' + (curNet !== null && curNet < 0 ? ' is-imp' : '') + '">' + escapeHtml(badgeTxt) + '</div>' +
         '</div>' +
         legHtml +
         '<div class="eyoy-chart-box">' +
           buildYearlyNetComparisonSvg(curves, now, {
-            width: compact ? 820 : 1380,
-            height: compact ? 250 : 290,
+            width: compact ? 840 : 1380,
+            height: compact ? 310 : 290,
             uid: compact ? 'ambYrNet' : 'engYrNet'
           }) +
         '</div>' +
@@ -2590,7 +2590,7 @@
     );
   }
 
-  function buildNetGridGaugeCardHtml(eSnap) {
+  function buildNetGridGaugeCardHtml(eSnap, wideMode) {
     var hasDay = eSnap.gridInKwh !== null || eSnap.gridOutKwh !== null;
     var imp = hasDay ? (eSnap.gridInKwh || 0) : (eSnap.gridKw !== null && eSnap.gridKw > 0 ? eSnap.gridKw : 0);
     var exp = hasDay ? (eSnap.gridOutKwh || 0) : (eSnap.gridKw !== null && eSnap.gridKw < 0 ? -eSnap.gridKw : 0);
@@ -2615,16 +2615,19 @@
     var badgeTxt = isExp ? 'Net Exported' : (isImp ? 'Net Imported' : 'Balanced');
     var badgeCls = isExp ? '' : (isImp ? ' high' : ' warn');
     var activeColor = isExp ? '#22c55e' : (isImp ? '#fb7185' : '#38bdf8');
+    var glowRgba = isExp ? 'rgba(34,197,94,0.20)' : (isImp ? 'rgba(251,113,133,0.20)' : 'rgba(56,189,248,0.18)');
     var netCls = isExp ? ' is-export' : (isImp ? ' is-import' : '');
     var netAbs = Math.abs(net);
-    var netStr = (isExp ? '+' : (isImp ? '-' : '')) + (netAbs >= 10 ? netAbs.toFixed(1) : netAbs.toFixed(1)) + ' ' + unit;
+    var netStr = (isExp ? '+' : (isImp ? '-' : '')) + netAbs.toFixed(1) + ' ' + unit;
     var splitStr = '\u2191 ' + exp.toFixed(1) + ' \u00B7 \u2193 ' + imp.toFixed(1) + ' ' + unit;
 
-    // Semi-circular analog dial SVG (pure ES5 math, zero CSS transform-origin quirks on webOS 3.5)
-    var cx = 120;
-    var cy = 96;
-    var r = 70;
-    var rad = (1 - ratio) * (Math.PI / 2); // -1 -> PI (left), 0 -> PI/2 (top), +1 -> 0 (right)
+    // Semi-circular analog dial SVG (pure ES5 math, sized generously for card geometry)
+    var uid = wideMode ? 'ngW' : 'ngH';
+    var cx = wideMode ? 170 : 120;
+    var cy = wideMode ? 138 : 96;
+    var r = wideMode ? 110 : 77;
+    var sw = wideMode ? 17 : 13;
+    var rad = (1 - ratio) * (Math.PI / 2);
 
     function pt(radius, angleRad) {
       return {
@@ -2638,69 +2641,90 @@
     var pRight = pt(r, 0);
     var pCur = pt(r, rad);
 
-    // Active sweep arc from 12 o'clock (pTop) to current angle (pCur)
     var activeArc = '';
     if (Math.abs(ratio) > 0.02) {
-      var sweepFlag = ratio > 0 ? 1 : 0; // clockwise for right (export), counter-clockwise for left (import)
-      activeArc = '<path d="M ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) +
+      var sweepFlag = ratio > 0 ? 1 : 0;
+      activeArc =
+        '<path d="M ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) +
         ' A ' + r + ' ' + r + ' 0 0 ' + sweepFlag + ' ' + pCur.x.toFixed(1) + ' ' + pCur.y.toFixed(1) +
-        '" fill="none" stroke="' + activeColor + '" stroke-width="11" stroke-linecap="round"/>';
+        '" fill="none" stroke="' + glowRgba + '" stroke-width="' + (sw + 10) + '" stroke-linecap="round"/>' +
+        '<path d="M ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) +
+        ' A ' + r + ' ' + r + ' 0 0 ' + sweepFlag + ' ' + pCur.x.toFixed(1) + ' ' + pCur.y.toFixed(1) +
+        '" fill="none" stroke="' + activeColor + '" stroke-width="' + sw + '" stroke-linecap="round"/>';
     }
 
-    // Precision tick marks every 15 degrees
     var ticksHtml = '';
     for (var deg = 0; deg <= 180; deg += 15) {
       var aRad = (deg * Math.PI) / 180;
       var isMajor = (deg % 45 === 0);
       var isCenter = (deg === 90);
-      var rIn = isCenter ? (r - 16) : (isMajor ? (r - 14) : (r - 11));
-      var rOut = r - 7;
+      var rIn = isCenter ? (r - (wideMode ? 24 : 18)) : (isMajor ? (r - (wideMode ? 20 : 15)) : (r - (wideMode ? 15 : 12)));
+      var rOut = r - (wideMode ? 10 : 8);
       var t1 = pt(rIn, aRad);
       var t2 = pt(rOut, aRad);
-      var tCol = isCenter ? '#ffffff' : (isMajor ? 'rgba(226,232,240,0.68)' : 'rgba(148,163,184,0.34)');
-      var tW = isCenter ? '2.4' : (isMajor ? '1.8' : '1.1');
+      var tCol = isCenter ? '#ffffff' : (isMajor ? 'rgba(226,232,240,0.72)' : 'rgba(148,163,184,0.34)');
+      var tW = isCenter ? (wideMode ? '3' : '2.4') : (isMajor ? (wideMode ? '2.2' : '1.8') : '1.2');
       ticksHtml += '<line x1="' + t1.x.toFixed(1) + '" y1="' + t1.y.toFixed(1) + '" x2="' + t2.x.toFixed(1) + '" y2="' + t2.y.toFixed(1) + '" stroke="' + tCol + '" stroke-width="' + tW + '" stroke-linecap="round"/>';
     }
 
-    // Tapered analog needle polygon (tip + two base shoulders + short counter-tail)
-    var tip = pt(r - 7, rad);
-    var tail = pt(12, rad + Math.PI);
-    var sideL = pt(4.2, rad + (Math.PI / 2));
-    var sideR = pt(4.2, rad - (Math.PI / 2));
+    var tip = pt(r - (wideMode ? 11 : 8), rad);
+    var tail = pt(wideMode ? 18 : 13, rad + Math.PI);
+    var sideL = pt(wideMode ? 5.6 : 4.4, rad + (Math.PI / 2));
+    var sideR = pt(wideMode ? 5.6 : 4.4, rad - (Math.PI / 2));
     var needlePts =
       tip.x.toFixed(1) + ',' + tip.y.toFixed(1) + ' ' +
       sideL.x.toFixed(1) + ',' + sideL.y.toFixed(1) + ' ' +
       tail.x.toFixed(1) + ',' + tail.y.toFixed(1) + ' ' +
       sideR.x.toFixed(1) + ',' + sideR.y.toFixed(1);
 
+    var vb = wideMode ? '26 4 288 162' : '22 5 196 108';
+    var svgH = wideMode ? '174' : '116';
+    var lblY = wideMode ? '159' : '110';
+    var lblFs = wideMode ? '12.5' : '10.5';
+
     var svgHtml =
-      '<svg viewBox="0 0 240 116" width="100%" height="110">' +
+      '<svg viewBox="' + vb + '" width="100%" height="' + svgH + '" preserveAspectRatio="xMidYMid meet">' +
         '<defs>' +
-          '<linearGradient id="ngImpGrad" x1="0" y1="1" x2="1" y2="0">' +
+          '<linearGradient id="' + uid + 'Imp" x1="0" y1="1" x2="1" y2="0">' +
             '<stop offset="0%" stop-color="#f43f5e"/>' +
             '<stop offset="100%" stop-color="#38bdf8"/>' +
           '</linearGradient>' +
-          '<linearGradient id="ngExpGrad" x1="0" y1="0" x2="1" y2="1">' +
+          '<linearGradient id="' + uid + 'Exp" x1="0" y1="0" x2="1" y2="1">' +
             '<stop offset="0%" stop-color="#2dd4bf"/>' +
             '<stop offset="100%" stop-color="#22c55e"/>' +
           '</linearGradient>' +
         '</defs>' +
-        // Soft full backdrop track
-        '<path d="M ' + pLeft.x.toFixed(1) + ' ' + pLeft.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pRight.x.toFixed(1) + ' ' + pRight.y.toFixed(1) + '" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="11" stroke-linecap="round"/>' +
-        // Left half (Import zone) & Right half (Export zone) tinted scales
-        '<path d="M ' + pLeft.x.toFixed(1) + ' ' + pLeft.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) + '" fill="none" stroke="url(#ngImpGrad)" stroke-width="11" stroke-linecap="round" opacity="0.34"/>' +
-        '<path d="M ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pRight.x.toFixed(1) + ' ' + pRight.y.toFixed(1) + '" fill="none" stroke="url(#ngExpGrad)" stroke-width="11" stroke-linecap="round" opacity="0.34"/>' +
+        '<path d="M ' + pLeft.x.toFixed(1) + ' ' + pLeft.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pRight.x.toFixed(1) + ' ' + pRight.y.toFixed(1) + '" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="' + sw + '" stroke-linecap="round"/>' +
+        '<path d="M ' + pLeft.x.toFixed(1) + ' ' + pLeft.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) + '" fill="none" stroke="url(#' + uid + 'Imp)" stroke-width="' + sw + '" stroke-linecap="round" opacity="0.34"/>' +
+        '<path d="M ' + pTop.x.toFixed(1) + ' ' + pTop.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pRight.x.toFixed(1) + ' ' + pRight.y.toFixed(1) + '" fill="none" stroke="url(#' + uid + 'Exp)" stroke-width="' + sw + '" stroke-linecap="round" opacity="0.34"/>' +
         activeArc +
         ticksHtml +
-        // Scale labels
-        '<text x="30" y="112" text-anchor="middle" fill="#fda4af" font-size="10.5" font-weight="700" letter-spacing="0.6">IMPORT</text>' +
-        '<text x="120" y="16" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="700">0</text>' +
-        '<text x="210" y="112" text-anchor="middle" fill="#86efac" font-size="10.5" font-weight="700" letter-spacing="0.6">EXPORT</text>' +
-        // Analog needle + center hub
+        '<text x="' + (cx - r + (wideMode ? 2 : 0)) + '" y="' + lblY + '" text-anchor="middle" fill="#fda4af" font-size="' + lblFs + '" font-weight="700" letter-spacing="0.7">IMPORT</text>' +
+        '<text x="' + cx + '" y="' + (wideMode ? '17' : '15') + '" text-anchor="middle" fill="#cbd5e1" font-size="' + (wideMode ? '13' : '11') + '" font-weight="700">0</text>' +
+        '<text x="' + (cx + r - (wideMode ? 2 : 0)) + '" y="' + lblY + '" text-anchor="middle" fill="#86efac" font-size="' + lblFs + '" font-weight="700" letter-spacing="0.7">EXPORT</text>' +
         '<polygon points="' + needlePts + '" fill="#ffffff"/>' +
-        '<circle cx="' + cx + '" cy="' + cy + '" r="8.5" fill="#0f172a" stroke="' + activeColor + '" stroke-width="3"/>' +
-        '<circle cx="' + cx + '" cy="' + cy + '" r="3.2" fill="#ffffff"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="' + (wideMode ? '11.5' : '9') + '" fill="#0f172a" stroke="' + activeColor + '" stroke-width="' + (wideMode ? '3.8' : '3') + '"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="' + (wideMode ? '4.2' : '3.4') + '" fill="#ffffff"/>' +
       '</svg>';
+
+    if (wideMode) {
+      return (
+        '<div class="amb-net-hero">' +
+          '<div class="amb-net-hero-left">' +
+            '<div class="amb-net-hero-head">' +
+              '<span class="amb-net-hero-kicker">' + escapeHtml(titleTxt) + '</span>' +
+              '<span class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</span>' +
+            '</div>' +
+            '<div class="amb-net-hero-val' + netCls + '">' + escapeHtml(netStr) + '</div>' +
+            '<div class="amb-net-hero-splits">' +
+              '<div class="amb-net-chip exp"><i class="mdi mdi-arrow-up"></i><span>Exported</span><strong>' + exp.toFixed(1) + ' ' + unit + '</strong></div>' +
+              '<div class="amb-net-chip imp"><i class="mdi mdi-arrow-down"></i><span>Imported</span><strong>' + imp.toFixed(1) + ' ' + unit + '</strong></div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="amb-net-hero-dial">' + svgHtml + '</div>' +
+        '</div>'
+      );
+    }
 
     return (
       '<div class="cockpit-kpi-card is-gauge focusable" data-focus-id="ckpi-grid" data-jump="energy">' +
@@ -4806,17 +4830,27 @@
     var daily = (weatherForecastCache.entityId === (w && w.entity_id) && weatherForecastCache.daily.length > 0)
       ? weatherForecastCache.daily : (attrs.forecast || []);
 
+    var todayHi = (daily.length > 0 && daily[0].temperature !== undefined) ? Math.round(daily[0].temperature) : null;
+    var todayLo = (daily.length > 0 && daily[0].templow !== undefined) ? Math.round(daily[0].templow) : null;
+    var hiLoStr = (todayHi !== null && todayLo !== null) ? ('H: ' + todayHi + tempUnit + ' \u00B7 L: ' + todayLo + tempUnit) : '';
+
+    var indoorDeltaStr = '';
+    if (indoorAvg !== null && curNum !== null && !isNaN(curNum)) {
+      var diff = Math.round(indoorAvg - curNum);
+      indoorDeltaStr = 'Indoors ' + indoorAvg + tempUnit + (diff === 0 ? ' (Same)' : (diff > 0 ? (' (+' + diff + '\u00B0)') : (' (' + diff + '\u00B0)')));
+    } else if (indoorAvg !== null) {
+      indoorDeltaStr = 'Indoors ' + indoorAvg + tempUnit;
+    }
+
+    // Wind compass helper
+    var windDirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    var windBear = attrs.wind_bearing !== undefined ? windDirs[Math.round(((parseFloat(attrs.wind_bearing) % 360) + 360) % 360 / 45) % 8] : '';
     var feels = attrs.apparent_temperature !== undefined ? Math.round(attrs.apparent_temperature) + tempUnit : null;
     var hum = attrs.humidity !== undefined ? Math.round(attrs.humidity) + '%' : null;
-    var wind = attrs.wind_speed !== undefined ? Math.round(attrs.wind_speed) + ' ' + (attrs.wind_speed_unit || 'mph') : null;
+    var dew = attrs.dew_point !== undefined ? Math.round(attrs.dew_point) + tempUnit : null;
+    var wind = attrs.wind_speed !== undefined ? (Math.round(attrs.wind_speed) + ' ' + (attrs.wind_speed_unit || 'mph') + (windBear ? (' ' + windBear) : '')) : null;
+    var cloud = attrs.cloud_coverage !== undefined ? Math.round(attrs.cloud_coverage) + '%' : null;
     var uv = attrs.uv_index !== undefined ? parseFloat(attrs.uv_index).toFixed(1) : null;
-
-    var pills = [];
-    if (feels) { pills.push('<div class="amb-stat-chip"><span>Feels Like</span><strong>' + escapeHtml(feels) + '</strong></div>'); }
-    if (indoorAvg !== null) { pills.push('<div class="amb-stat-chip"><span>Indoors</span><strong>' + indoorAvg + tempUnit + '</strong></div>'); }
-    if (hum) { pills.push('<div class="amb-stat-chip"><span>Humidity</span><strong>' + escapeHtml(hum) + '</strong></div>'); }
-    if (wind) { pills.push('<div class="amb-stat-chip"><span>Wind</span><strong>' + escapeHtml(wind) + '</strong></div>'); }
-    if (uv !== null) { pills.push('<div class="amb-stat-chip"><span>UV Index</span><strong>' + escapeHtml(uv) + '</strong></div>'); }
 
     var sunSt = (client && client.states) ? client.states['sun.sun'] : null;
     var sunAttrs = sunSt ? (sunSt.attributes || {}) : {};
@@ -4833,39 +4867,62 @@
       return (hDec < riseH || hDec >= setH) ? 'clear-night' : 'sunny';
     }
 
-    // Next 8 hours
-    var futureHours = [];
+    // Next 12 hours for temp/rain graph & 8-hour strip + peak 24h rain outlook
+    var futureHoursAll = [];
     var nowMs = now.getTime();
-    for (var fi = 0; fi < hourly.length && futureHours.length < 7; fi++) {
+    var maxRain24 = 0;
+    var maxRainTime = '';
+    for (var fi = 0; fi < hourly.length; fi++) {
       var hDt = new Date(hourly[fi].datetime);
       if (isNaN(hDt.getTime()) || hDt.getTime() > (nowMs + 900000)) {
-        futureHours.push(hourly[fi]);
+        if (futureHoursAll.length < 12) { futureHoursAll.push(hourly[fi]); }
+        if (futureHoursAll.length <= 24) {
+          var rp = hourly[fi].precipitation_probability !== undefined ? Math.round(hourly[fi].precipitation_probability) : 0;
+          if (rp > maxRain24) { maxRain24 = rp; maxRainTime = formatHourLabel(hourly[fi].datetime); }
+        }
       }
     }
+    var rainOutlookStr = maxRain24 >= 15 ? (maxRain24 + '% ' + maxRainTime) : 'Dry (' + maxRain24 + '%)';
+
+    var pills = [];
+    if (feels) { pills.push('<div class="amb-stat-chip"><span>Feels Like</span><strong>' + escapeHtml(feels) + '</strong></div>'); }
+    if (hum) { pills.push('<div class="amb-stat-chip"><span>Humidity</span><strong>' + escapeHtml(hum) + '</strong></div>'); }
+    if (dew) { pills.push('<div class="amb-stat-chip"><span>Dew Point</span><strong>' + escapeHtml(dew) + '</strong></div>'); }
+    if (wind) { pills.push('<div class="amb-stat-chip"><span>Wind</span><strong>' + escapeHtml(wind) + '</strong></div>'); }
+    if (cloud) { pills.push('<div class="amb-stat-chip"><span>Cloud Cover</span><strong>' + escapeHtml(cloud) + '</strong></div>'); }
+    else if (uv !== null) { pills.push('<div class="amb-stat-chip"><span>UV Index</span><strong>' + escapeHtml(uv) + '</strong></div>'); }
+    pills.push('<div class="amb-stat-chip"><span>Next 24h Rain</span><strong>' + escapeHtml(rainOutlookStr) + '</strong></div>');
+
+    var chartHtml = futureHoursAll.length >= 4
+      ? '<div class="amb-w-chart-box">' + buildWeatherHourlyChartSvg(futureHoursAll, tempUnit) + '</div>'
+      : '';
+
+    var stripHours = futureHoursAll.slice(0, 7);
     var hrHtml = '<div class="amb-hourly-strip">';
     hrHtml +=
       '<div class="amb-hr-col is-now">' +
         '<div class="amb-hr-t">Now</div>' +
-        '<div>' + buildWeatherIconSvg(cond, 38) + '</div>' +
+        '<div>' + buildWeatherIconSvg(cond, 34) + '</div>' +
         '<div class="amb-hr-v">' + escapeHtml(curStr) + '</div>' +
+        '<div class="amb-hr-rain">&nbsp;</div>' +
       '</div>';
-    for (var hi = 0; hi < futureHours.length; hi++) {
-      var hItem = futureHours[hi];
+    for (var hi = 0; hi < stripHours.length; hi++) {
+      var hItem = stripHours[hi];
       var hCond = ambNightCond(hItem.condition, hItem.datetime);
       var pop = hItem.precipitation_probability !== undefined ? Math.round(hItem.precipitation_probability) : 0;
       hrHtml +=
         '<div class="amb-hr-col">' +
           '<div class="amb-hr-t">' + escapeHtml(formatHourLabel(hItem.datetime)) + '</div>' +
-          '<div>' + buildWeatherIconSvg(hCond, 36) + '</div>' +
+          '<div>' + buildWeatherIconSvg(hCond, 32) + '</div>' +
           '<div class="amb-hr-v">' + (hItem.temperature !== undefined ? (Math.round(hItem.temperature) + tempUnit) : '--') + '</div>' +
           (pop >= 15 ? '<div class="amb-hr-rain"><i class="mdi mdi-water"></i>' + pop + '%</div>' : '<div class="amb-hr-rain">&nbsp;</div>') +
         '</div>';
     }
     hrHtml += '</div>';
 
-    // 5-day forecast bars
+    // 7-day forecast bars (uses full height cleanly!)
     var dHtml = '<div class="amb-daily-list">';
-    var dLim = Math.min(5, daily.length);
+    var dLim = Math.min(7, daily.length);
     if (dLim > 0) {
       var minAll = 999;
       var maxAll = -999;
@@ -4885,6 +4942,7 @@
         if (dCond === 'clear-night') { dCond = 'sunny'; }
         var loV = dy.templow !== undefined ? dy.templow : dy.temperature;
         var hiV = dy.temperature;
+        var dPop = dy.precipitation_probability !== undefined ? Math.round(dy.precipitation_probability) : 0;
         var lPct = loV !== undefined ? Math.round(((loV - minAll) / span) * 100) : 0;
         var wPct = (loV !== undefined && hiV !== undefined) ? Math.max(14, Math.round(((hiV - loV) / span) * 100)) : 50;
         var dotHtml = '';
@@ -4895,7 +4953,8 @@
         dHtml +=
           '<div class="cw-daily-row amb-d-row">' +
             '<div class="cw-d-day" style="width:62px;">' + escapeHtml(dLbl) + '</div>' +
-            '<div class="cw-d-ic">' + buildWeatherIconSvg(dCond, 28) + '</div>' +
+            '<div class="cw-d-ic">' + buildWeatherIconSvg(dCond, 26) + '</div>' +
+            '<div class="amb-d-pop">' + (dPop >= 15 ? ('<i class="mdi mdi-water"></i>' + dPop + '%') : '') + '</div>' +
             '<div class="cw-d-lo">' + (loV !== undefined ? (Math.round(loV) + tempUnit) : '--') + '</div>' +
             '<div class="cw-d-track"><div class="cw-d-fill" style="left:' + lPct + '%;width:' + wPct + '%;"></div>' + dotHtml + '</div>' +
             '<div class="cw-d-hi">' + (hiV !== undefined ? (Math.round(hiV) + tempUnit) : '--') + '</div>' +
@@ -4908,14 +4967,16 @@
       '<div class="ambient-split-2">' +
         '<div class="ambient-panel amb-weather-hero-panel">' +
           '<div class="amb-w-hero-top">' +
-            '<div>' + buildWeatherIconSvg(cond, 128) + '</div>' +
+            '<div>' + buildWeatherIconSvg(cond, 108) + '</div>' +
             '<div class="amb-w-hero-txt">' +
               '<div class="amb-w-big-temp">' + escapeHtml(curStr) + '</div>' +
-              '<div class="amb-w-big-cond">' + escapeHtml(condLbl) + '</div>' +
+              '<div class="amb-w-big-cond">' + escapeHtml(condLbl) + (hiLoStr ? (' <span class="amb-w-hilo">' + escapeHtml(hiLoStr) + '</span>') : '') + '</div>' +
             '</div>' +
+            (indoorDeltaStr ? '<div class="amb-w-indoor-pill"><i class="mdi mdi-home-thermometer"></i><span>' + escapeHtml(indoorDeltaStr) + '</span></div>' : '') +
           '</div>' +
-          '<div class="amb-stat-row">' + pills.join('') + '</div>' +
-          '<div class="amb-sub-title">Next Hours</div>' +
+          '<div class="amb-stat-row amb-w-metrics">' + pills.join('') + '</div>' +
+          '<div class="amb-sub-title" style="margin:12px 0 6px 0;">Next 12 Hours \u00B7 Temperature &amp; Rain Chance</div>' +
+          chartHtml +
           hrHtml +
         '</div>' +
         '<div class="ambient-col-stack">' +
@@ -4924,7 +4985,7 @@
             '<div class="amb-astro-half">' + buildMoonPhaseCardHtml(now) + '</div>' +
           '</div>' +
           '<div class="ambient-panel" style="flex:1;">' +
-            '<div class="amb-sub-title" style="margin-top:0;">5-Day Outlook</div>' +
+            '<div class="amb-sub-title" style="margin-top:0;">' + dLim + '-Day Outlook</div>' +
             dHtml +
           '</div>' +
         '</div>' +
@@ -4955,7 +5016,7 @@
           '<div class="amb-vbars-wrap">' + buildVerticalPowerBarsHtml(eSnap) + '</div>' +
         '</div>' +
         '<div class="ambient-col-stack">' +
-          '<div class="amb-gauge-box">' + buildNetGridGaugeCardHtml(eSnap) + '</div>' +
+          '<div class="amb-gauge-box">' + buildNetGridGaugeCardHtml(eSnap, true) + '</div>' +
           '<div style="flex:1;display:-webkit-flex;display:flex;flex-direction:column;">' + rightBottomHtml + '</div>' +
         '</div>' +
       '</div>'
