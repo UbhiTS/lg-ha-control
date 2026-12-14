@@ -4571,7 +4571,7 @@
 
     if (twinMode) {
       var bigMoonSvg =
-        '<svg viewBox="0 0 68 68" width="96" height="96">' +
+        '<svg viewBox="0 0 68 68" width="102" height="102">' +
           '<defs>' +
             '<radialGradient id="moonLitGradAmb" cx="42%" cy="38%" r="65%">' +
               '<stop offset="0%" stop-color="#fef9c3"/>' +
@@ -4597,14 +4597,13 @@
           '<div class="amb-moon-body">' +
             '<div class="amb-moon-top">' +
               '<div class="weather-metric-label" style="margin:0;"><i class="mdi mdi-moon-waning-crescent" style="color:#fef08a;"></i>Moon Phase</div>' +
-              '<div class="wmoon-full-pill"><i class="mdi mdi-moon-full"></i>Full Moon \u00B7 ' + escapeHtml(fullCountdown) + '</div>' +
             '</div>' +
             '<div class="amb-moon-mid">' +
               '<div class="wmoon-phase">' + escapeHtml(phaseName) + '</div>' +
               '<div class="wmoon-sub">' + illum + '% illuminated \u00B7 Day ' + Math.max(1, Math.round(age)) + ' of 29</div>' +
             '</div>' +
             '<div class="amb-moon-foot">' +
-              '<span>Next Full: <strong>' + escapeHtml(fullDateStr) + '</strong></span>' +
+              '<div class="wmoon-full-pill"><i class="mdi mdi-moon-full"></i>Full Moon \u00B7 ' + escapeHtml(fullCountdown) + '</div>' +
               '<span>New Moon: <strong>' + escapeHtml(newDateStr) + '</strong></span>' +
             '</div>' +
           '</div>' +
