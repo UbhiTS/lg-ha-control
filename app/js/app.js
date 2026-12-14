@@ -2709,19 +2709,16 @@
 
     if (wideMode) {
       return (
-        '<div class="amb-net-hero">' +
-          '<div class="amb-net-hero-left">' +
-            '<div class="amb-net-hero-head">' +
-              '<span class="amb-net-hero-kicker">' + escapeHtml(titleTxt) + '</span>' +
-              '<span class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</span>' +
-            '</div>' +
-            '<div class="amb-net-hero-val' + netCls + '">' + escapeHtml(netStr) + '</div>' +
-            '<div class="amb-net-hero-splits">' +
-              '<div class="amb-net-chip exp"><i class="mdi mdi-arrow-up"></i><span>Exported</span><strong>' + exp.toFixed(1) + ' ' + unit + '</strong></div>' +
-              '<div class="amb-net-chip imp"><i class="mdi mdi-arrow-down"></i><span>Imported</span><strong>' + imp.toFixed(1) + ' ' + unit + '</strong></div>' +
-            '</div>' +
+        '<div class="amb-twin-gauge-card">' +
+          '<div class="ckpi-gauge-head">' +
+            '<div class="amb-tg-title">' + escapeHtml(titleTxt) + '</div>' +
+            '<div class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</div>' +
           '</div>' +
-          '<div class="amb-net-hero-dial">' + svgHtml + '</div>' +
+          '<div class="amb-tg-dial">' + svgHtml + '</div>' +
+          '<div class="amb-tg-foot">' +
+            '<span class="amb-tg-val' + netCls + '">' + escapeHtml(netStr) + '</span>' +
+            '<span class="amb-tg-sub">' + escapeHtml(splitStr) + '</span>' +
+          '</div>' +
         '</div>'
       );
     }
@@ -2736,6 +2733,107 @@
         '<div class="ckpi-gauge-foot">' +
           '<div class="ckpi-gauge-net' + netCls + '">' + escapeHtml(netStr) + '</div>' +
           '<div class="ckpi-gauge-split">' + escapeHtml(splitStr) + '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildSelfPoweredGaugeCardHtml(eSnap) {
+    var pct = eSnap.selfPoweredPct !== null ? Math.max(0, Math.min(100, Math.round(eSnap.selfPoweredPct))) : 0;
+    var hasData = eSnap.selfPoweredPct !== null;
+    var badgeTxt = !hasData ? 'Standby' : (pct >= 80 ? 'Solar Strong' : (pct >= 50 ? 'Mostly Solar' : (pct >= 25 ? 'Hybrid' : 'Grid Heavy')));
+    var badgeCls = !hasData ? ' warn' : (pct >= 50 ? '' : (pct >= 25 ? ' warn' : ' high'));
+    var activeColor = pct >= 50 ? '#22c55e' : (pct >= 25 ? '#f59e0b' : '#fb7185');
+    var glowRgba = pct >= 50 ? 'rgba(34,197,94,0.22)' : (pct >= 25 ? 'rgba(245,158,11,0.22)' : 'rgba(251,113,133,0.22)');
+    var valCls = pct >= 50 ? ' is-export' : (pct < 25 ? ' is-import' : '');
+
+    var cx = 170;
+    var cy = 138;
+    var r = 110;
+    var sw = 17;
+    var frac = pct / 100;
+    var rad = (1 - frac) * Math.PI; // 0% -> PI (left), 50% -> PI/2 (top), 100% -> 0 (right)
+
+    function pt(radius, angleRad) {
+      return {
+        x: cx + Math.cos(angleRad) * radius,
+        y: cy - Math.sin(angleRad) * radius
+      };
+    }
+
+    var pLeft = pt(r, Math.PI);
+    var pRight = pt(r, 0);
+    var pCur = pt(r, rad);
+
+    var activeArc = '';
+    if (pct > 1) {
+      activeArc =
+        '<path d="M ' + pLeft.x.toFixed(1) + ' ' + pLeft.y.toFixed(1) +
+        ' A ' + r + ' ' + r + ' 0 0 1 ' + pCur.x.toFixed(1) + ' ' + pCur.y.toFixed(1) +
+        '" fill="none" stroke="' + glowRgba + '" stroke-width="' + (sw + 10) + '" stroke-linecap="round"/>' +
+        '<path d="M ' + pLeft.x.toFixed(1) + ' ' + pLeft.y.toFixed(1) +
+        ' A ' + r + ' ' + r + ' 0 0 1 ' + pCur.x.toFixed(1) + ' ' + pCur.y.toFixed(1) +
+        '" fill="none" stroke="url(#spGaugeGrad)" stroke-width="' + sw + '" stroke-linecap="round"/>';
+    }
+
+    // Precision ticks every 10% (18 deg)
+    var ticksHtml = '';
+    for (var step = 0; step <= 10; step++) {
+      var aRad = Math.PI - (step / 10) * Math.PI;
+      var isMajor = (step === 0 || step === 5 || step === 10);
+      var rIn = isMajor ? (r - 22) : (r - 16);
+      var rOut = r - 10;
+      var t1 = pt(rIn, aRad);
+      var t2 = pt(rOut, aRad);
+      var tCol = isMajor ? '#ffffff' : 'rgba(148,163,184,0.45)';
+      ticksHtml += '<line x1="' + t1.x.toFixed(1) + '" y1="' + t1.y.toFixed(1) + '" x2="' + t2.x.toFixed(1) + '" y2="' + t2.y.toFixed(1) + '" stroke="' + tCol + '" stroke-width="' + (isMajor ? '2.6' : '1.4') + '" stroke-linecap="round"/>';
+    }
+
+    var tip = pt(r - 11, rad);
+    var tail = pt(18, rad + Math.PI);
+    var sideL = pt(5.6, rad + (Math.PI / 2));
+    var sideR = pt(5.6, rad - (Math.PI / 2));
+    var needlePts =
+      tip.x.toFixed(1) + ',' + tip.y.toFixed(1) + ' ' +
+      sideL.x.toFixed(1) + ',' + sideL.y.toFixed(1) + ' ' +
+      tail.x.toFixed(1) + ',' + tail.y.toFixed(1) + ' ' +
+      sideR.x.toFixed(1) + ',' + sideR.y.toFixed(1);
+
+    var svgHtml =
+      '<svg viewBox="26 4 288 162" width="100%" height="148" preserveAspectRatio="xMidYMid meet">' +
+        '<defs>' +
+          '<linearGradient id="spGaugeGrad" x1="0" y1="0.5" x2="1" y2="0.5">' +
+            '<stop offset="0%" stop-color="#f59e0b"/>' +
+            '<stop offset="50%" stop-color="#2dd4bf"/>' +
+            '<stop offset="100%" stop-color="#22c55e"/>' +
+          '</linearGradient>' +
+        '</defs>' +
+        '<path d="M ' + pLeft.x.toFixed(1) + ' ' + pLeft.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pRight.x.toFixed(1) + ' ' + pRight.y.toFixed(1) + '" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="' + sw + '" stroke-linecap="round"/>' +
+        '<path d="M ' + pLeft.x.toFixed(1) + ' ' + pLeft.y.toFixed(1) + ' A ' + r + ' ' + r + ' 0 0 1 ' + pRight.x.toFixed(1) + ' ' + pRight.y.toFixed(1) + '" fill="none" stroke="url(#spGaugeGrad)" stroke-width="' + sw + '" stroke-linecap="round" opacity="0.22"/>' +
+        activeArc +
+        ticksHtml +
+        '<text x="' + (cx - r + 4) + '" y="159" text-anchor="middle" fill="#94a3b8" font-size="12.5" font-weight="700">0%</text>' +
+        '<text x="' + cx + '" y="17" text-anchor="middle" fill="#cbd5e1" font-size="13" font-weight="700">50%</text>' +
+        '<text x="' + (cx + r - 6) + '" y="159" text-anchor="middle" fill="#86efac" font-size="12.5" font-weight="700">100%</text>' +
+        '<polygon points="' + needlePts + '" fill="#ffffff"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="11.5" fill="#0f172a" stroke="' + activeColor + '" stroke-width="3.8"/>' +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="4.2" fill="#ffffff"/>' +
+      '</svg>';
+
+    var subStr = (eSnap.solarKwh !== null && eSnap.houseKwh !== null)
+      ? ('Solar ' + eSnap.solarKwh.toFixed(1) + ' \u00B7 Home ' + eSnap.houseKwh.toFixed(1) + ' kWh')
+      : 'Clean energy share today';
+
+    return (
+      '<div class="amb-twin-gauge-card">' +
+        '<div class="ckpi-gauge-head">' +
+          '<div class="amb-tg-title">Self-Powered</div>' +
+          '<div class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</div>' +
+        '</div>' +
+        '<div class="amb-tg-dial">' + svgHtml + '</div>' +
+        '<div class="amb-tg-foot">' +
+          '<span class="amb-tg-val' + valCls + '">' + (hasData ? (pct + '%') : '--') + '</span>' +
+          '<span class="amb-tg-sub">' + escapeHtml(subStr) + '</span>' +
         '</div>' +
       '</div>'
     );
@@ -5016,7 +5114,10 @@
           '<div class="amb-vbars-wrap">' + buildVerticalPowerBarsHtml(eSnap) + '</div>' +
         '</div>' +
         '<div class="ambient-col-stack">' +
-          '<div class="amb-gauge-box">' + buildNetGridGaugeCardHtml(eSnap, true) + '</div>' +
+          '<div class="amb-twin-gauges">' +
+            buildSelfPoweredGaugeCardHtml(eSnap) +
+            buildNetGridGaugeCardHtml(eSnap, true) +
+          '</div>' +
           '<div style="flex:1;display:-webkit-flex;display:flex;flex-direction:column;">' + rightBottomHtml + '</div>' +
         '</div>' +
       '</div>'
