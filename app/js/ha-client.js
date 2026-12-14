@@ -34,6 +34,7 @@
     this.manualClose = false;
     this.reconnectDelay = 2000;
     this.reconnectTimer = null;
+    this.connectWatchdog = null;
     this.pingTimer = null;
     this.pongTimer = null;
     this.tokenRefreshTimer = null;
@@ -133,6 +134,14 @@
       return;
     }
 
+    if (this.connectWatchdog) { clearTimeout(this.connectWatchdog); }
+    this.connectWatchdog = setTimeout(function () {
+      self.connectWatchdog = null;
+      if (!self.connected && self.ws && !self.manualClose) {
+        try { self.ws.close(); } catch (e) {}
+      }
+    }, 5000);
+
     this.ws.onopen = function () {
       self.onStatus('authenticating', 'Authenticating...');
     };
@@ -179,6 +188,10 @@
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+    }
+    if (this.connectWatchdog) {
+      clearTimeout(this.connectWatchdog);
+      this.connectWatchdog = null;
     }
     if (this.tokenRefreshTimer) {
       clearTimeout(this.tokenRefreshTimer);
@@ -299,6 +312,10 @@
     }
 
     if (msg.type === 'auth_ok') {
+      if (this.connectWatchdog) {
+        clearTimeout(this.connectWatchdog);
+        this.connectWatchdog = null;
+      }
       this.connected = true;
       this.retriedAuthRefresh = false;
       this.reconnectDelay = 2000;
@@ -338,13 +355,15 @@
 
   HAClient.prototype._bootstrap = function () {
     var self = this;
-    var remaining = 6;
+    var remaining = 5;
 
     function doneOne() {
       remaining--;
       if (remaining <= 0) {
         self._subscribeAll();
         self.onReady();
+        // Load Lovelace dashboard icons non-blocking in the background after UI is already live
+        self._loadDashboardIcons(function () {});
       }
     }
 
@@ -392,10 +411,7 @@
       doneOne();
     });
 
-    // 5. Lovelace dashboard card icons (100% generic across any HA dashboard)
-    this._loadDashboardIcons(doneOne);
-
-    // 6. Home Assistant Energy Dashboard preferences (100% generic across any HA energy setup)
+    // 5. Home Assistant Energy Dashboard preferences (100% generic across any HA energy setup)
     this.sendCommand({ type: 'energy/get_prefs' }, function (err, result) {
       self.energyPrefs = (!err && result && result.energy_sources) ? result : null;
       doneOne();

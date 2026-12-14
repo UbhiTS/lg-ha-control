@@ -5955,19 +5955,10 @@
     }
 
     energyHistoryFetching = true;
-    var histPending = (typeof client.getYearlyMonthlyNetGrid === 'function') ? 2 : 1;
-    function finishHistPart() {
-      histPending--;
-      if (histPending > 0) { return; }
-      energyHistoryFetching = false;
-      energyHistoryFetchedAt = new Date().getTime();
-      if (initialBootDone) {
-        if (ambientActive) {
-          renderAmbientMode();
-        } else if (activeTab === 'home' || activeTab === 'energy') {
-          renderCurrentTab(true);
-        }
-      }
+    var doneNotified = false;
+    function notifyBootReady() {
+      if (doneNotified) { return; }
+      doneNotified = true;
       if (onDone) { onDone(); }
     }
 
@@ -5991,16 +5982,29 @@
         parsed.sort(function (a, b) { return b.year - a.year; });
         energyHistoryCache = parsed;
       }
-      finishHistPart();
+      energyHistoryFetchedAt = new Date().getTime();
+      if (typeof client.getYearlyMonthlyNetGrid !== 'function') {
+        energyHistoryFetching = false;
+      }
+      if (initialBootDone) {
+        if (ambientActive) {
+          renderAmbientMode();
+        } else if (activeTab === 'home' || activeTab === 'energy') {
+          renderCurrentTab(true);
+        }
+      }
+      // Unblock boot splash immediately once Home's same-day history is ready (don't wait on full-year monthly chart!)
+      notifyBootReady();
     });
 
     if (typeof client.getYearlyMonthlyNetGrid === 'function') {
       client.getYearlyMonthlyNetGrid(cfg.gridOutStats, cfg.gridInStats, 5, function (yErr, yRes) {
+        energyHistoryFetching = false;
         if (!yErr && yRes) {
           var curY = new Date().getFullYear();
           var curM = new Date().getMonth();
           var byYear = {};
-          function accumMonthly(ids, field) {
+          var accumMonthly = function (ids, field) {
             for (var ii = 0; ii < ids.length; ii++) {
               var arr = yRes[ids[ii]];
               if (!arr || !arr.length) { continue; }
@@ -6022,7 +6026,7 @@
                 }
               }
             }
-          }
+          };
           accumMonthly(cfg.gridOutStats || [], 'exp');
           accumMonthly(cfg.gridInStats || [], 'imp');
 
@@ -6051,8 +6055,14 @@
           }
           curves.sort(function (a, b) { return b.year - a.year; });
           yearlyNetCurvesCache = curves;
+          if (initialBootDone) {
+            if (ambientActive) {
+              renderAmbientMode();
+            } else if (activeTab === 'energy') {
+              renderCurrentTab(true);
+            }
+          }
         }
-        finishHistPart();
       });
     }
   }
@@ -8584,7 +8594,7 @@
 
     var revealed = false;
     var remaining = 5;
-    var maxTimer = setTimeout(finishReveal, 2500);
+    var maxTimer = setTimeout(finishReveal, 1400);
 
     function finishReveal() {
       if (revealed) { return; }
@@ -9025,7 +9035,7 @@
       dismissBootSplash(true);
     } else {
       updateNavActiveClass();
-      // Safety net: always reveal UI if HA server is unreachable during boot
+      // Safety net: always reveal UI promptly if HA server is slow or unreachable during boot
       bootFallbackTimer = setTimeout(function () {
         if (!initialBootDone) {
           updateSidebarBadges();
@@ -9033,7 +9043,7 @@
           TVNav.focusById('nav-' + activeTab);
           dismissBootSplash(false);
         }
-      }, 6500);
+      }, 4000);
     }
 
     startClient();
