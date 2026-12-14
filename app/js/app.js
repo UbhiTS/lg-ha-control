@@ -4571,7 +4571,7 @@
 
     if (twinMode) {
       var bigMoonSvg =
-        '<svg viewBox="0 0 68 68" width="102" height="102">' +
+        '<svg viewBox="0 0 68 68" width="92" height="92">' +
           '<defs>' +
             '<radialGradient id="moonLitGradAmb" cx="42%" cy="38%" r="65%">' +
               '<stop offset="0%" stop-color="#fef9c3"/>' +
@@ -4593,18 +4593,20 @@
 
       return (
         '<div class="weather-moon-card is-amb-moon">' +
-          '<div class="amb-moon-disc">' + bigMoonSvg + '</div>' +
-          '<div class="amb-moon-body">' +
-            '<div class="amb-moon-top">' +
-              '<div class="weather-metric-label" style="margin:0;"><i class="mdi mdi-moon-waning-crescent" style="color:#fef08a;"></i>Moon Phase</div>' +
-            '</div>' +
-            '<div class="amb-moon-mid">' +
-              '<div class="wmoon-phase">' + escapeHtml(phaseName) + '</div>' +
-              '<div class="wmoon-sub">' + illum + '% illuminated \u00B7 Day ' + Math.max(1, Math.round(age)) + ' of 29</div>' +
-            '</div>' +
-            '<div class="amb-moon-foot">' +
-              '<div class="wmoon-full-pill"><i class="mdi mdi-moon-full"></i>Full Moon \u00B7 ' + escapeHtml(fullCountdown) + '</div>' +
-              '<span>New Moon: <strong>' + escapeHtml(newDateStr) + '</strong></span>' +
+          '<div class="wsun-top-head">' +
+            '<div class="wsun-top-kicker is-moon"><i class="mdi mdi-moon-waning-crescent"></i>Moon Phase</div>' +
+          '</div>' +
+          '<div class="amb-moon-main">' +
+            '<div class="amb-moon-disc">' + bigMoonSvg + '</div>' +
+            '<div class="amb-moon-body">' +
+              '<div class="amb-moon-mid">' +
+                '<div class="wmoon-phase">' + escapeHtml(phaseName) + '</div>' +
+                '<div class="wmoon-sub">' + illum + '% illuminated \u00B7 Day ' + Math.max(1, Math.round(age)) + ' of 29</div>' +
+              '</div>' +
+              '<div class="amb-moon-foot">' +
+                '<div class="wmoon-full-pill"><i class="mdi mdi-moon-full"></i>Full Moon \u00B7 ' + escapeHtml(fullCountdown) + '</div>' +
+                '<span>New Moon: <strong>' + escapeHtml(newDateStr) + '</strong></span>' +
+              '</div>' +
             '</div>' +
           '</div>' +
         '</div>'

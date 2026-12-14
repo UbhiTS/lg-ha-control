@@ -7446,15 +7446,29 @@ body.is-grab-scrolling * {
   height: auto;
   display: -webkit-flex;
   display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-align-items: stretch;
+  align-items: stretch;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.amb-moon-main {
+  -webkit-flex: 1;
+  flex: 1;
+  display: -webkit-flex;
+  display: flex;
   -webkit-flex-direction: row;
   flex-direction: row;
   -webkit-align-items: center;
   align-items: center;
+  margin-top: 2px;
 }
 
 .amb-moon-disc {
-  width: 102px;
-  height: 102px;
+  width: 92px;
+  height: 92px;
   margin-right: 16px;
   -webkit-flex-shrink: 0;
   flex-shrink: 0;
@@ -7470,7 +7484,6 @@ body.is-grab-scrolling * {
   -webkit-flex: 1;
   flex: 1;
   min-width: 0;
-  height: 100%;
   display: -webkit-flex;
   display: flex;
   -webkit-flex-direction: column;
@@ -7479,17 +7492,8 @@ body.is-grab-scrolling * {
   justify-content: space-between;
 }
 
-.amb-moon-top {
-  display: -webkit-flex;
-  display: flex;
-  -webkit-align-items: center;
-  align-items: center;
-  -webkit-justify-content: space-between;
-  justify-content: space-between;
-}
-
 .amb-moon-mid {
-  margin: 4px 0;
+  margin-bottom: 10px;
 }
 
 .amb-astro-half .is-amb-moon .wmoon-phase {
