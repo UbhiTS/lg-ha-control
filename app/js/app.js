@@ -91,6 +91,7 @@
   var calendarMonthCache = { monthKey: '', byDate: {}, upcoming: [], fetchedAt: 0 };
   var calendarFetching = false;
   var ambientActive = false;
+  var ambientOpenedAt = 0;
   var ambientShiftTimer = null;
   var ambientShiftStep = 0;
   var ambientSlideIdx = 0;
@@ -5023,6 +5024,7 @@
     if (activeCameraIndex !== -1 || exitModalOpen || showConnectWizard) { return; }
     ambientPrevFocusId = TVNav.getCurrentFocusId();
     ambientActive = true;
+    ambientOpenedAt = new Date().getTime();
     ambientSlideIdx = 0;
     stopCameraPolling();
     ensureEnergyDayStats(false);
@@ -8376,32 +8378,50 @@
 
     var sbAmbBtn = document.getElementById('sidebar-ambient-btn');
     if (sbAmbBtn) {
-      sbAmbBtn.onclick = function () {
+      sbAmbBtn.onclick = function (e) {
+        if (e) {
+          if (e.preventDefault) { e.preventDefault(); }
+          if (e.stopPropagation) { e.stopPropagation(); }
+        }
         openAmbientMode();
       };
     }
 
     var ambOverlay = document.getElementById('ambient-overlay');
     if (ambOverlay) {
-      ambOverlay.onclick = function () {
+      ambOverlay.onclick = function (e) {
+        if ((new Date().getTime() - ambientOpenedAt) < 650) { return; }
         closeAmbientMode();
       };
     }
 
     document.addEventListener('keydown', function (e) {
       if (ambientActive) {
-        e.preventDefault();
-        e.stopPropagation();
         var kc = e.keyCode || e.which;
+        // Ignore LG webOS Magic Remote pointer show/hide (1536/1537), unknown (0/229), and TV volume keys
+        if (kc === 1536 || kc === 1537 || kc === 0 || kc === 229) {
+          return;
+        }
         if (kc === 37) {
+          e.preventDefault();
+          e.stopPropagation();
           stepAmbientSlide(-1);
           return;
         }
         if (kc === 39) {
+          e.preventDefault();
+          e.stopPropagation();
           stepAmbientSlide(1);
           return;
         }
-        closeAmbientMode();
+        // Only exit Ambient Mode on intentional remote keys (and after brief launch grace window)
+        var isExitKey = (kc === 13 || kc === 461 || kc === 27 || kc === 8 || kc === 38 || kc === 40 || kc === 32 || (kc >= 403 && kc <= 406));
+        if (isExitKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          if ((new Date().getTime() - ambientOpenedAt) < 650) { return; }
+          closeAmbientMode();
+        }
         return;
       }
       resetAmbientIdleTimer();
