@@ -138,25 +138,31 @@
       friendly_name: 'Home Weather',
       temperature: 72,
       apparent_temperature: 71,
+      dew_point: 48,
       temperature_unit: '\u00B0F',
       humidity: 46,
+      cloud_coverage: 12,
       wind_speed: 6.4,
+      wind_gust_speed: 12.2,
       wind_bearing: 235,
       wind_speed_unit: 'mph',
       pressure: 30.14,
       pressure_unit: 'inHg',
       visibility: 10,
       visibility_unit: 'mi',
-      uv_index: 5
+      uv_index: 4.8
     }, null);
     var nowMs = new Date().getTime();
     var riseDate = new Date(nowMs);
     riseDate.setHours(6, 48, 0, 0);
+    var noonDate = new Date(nowMs);
+    noonDate.setHours(13, 6, 0, 0);
     var setDate = new Date(nowMs);
     setDate.setHours(19, 24, 0, 0);
     this._addEntity('sun.sun', 'above_horizon', {
       friendly_name: 'Sun',
       next_rising: riseDate.toISOString(),
+      next_noon: noonDate.toISOString(),
       next_setting: setDate.toISOString()
     }, null);
 
@@ -431,26 +437,56 @@
   DemoHAClient.prototype.getWeatherForecasts = function (entityId, cb) {
     var now = new Date();
     var hourly = [];
-    var hConds = ['sunny', 'sunny', 'partlycloudy', 'partlycloudy', 'cloudy', 'clear-night', 'clear-night', 'clear-night', 'partlycloudy', 'sunny'];
-    var hTemps = [72, 74, 73, 71, 68, 64, 61, 59, 60, 64];
-    var hRain = [0, 0, 10, 15, 20, 10, 5, 0, 0, 0];
+    var hConds = [
+      'sunny', 'sunny', 'partlycloudy', 'partlycloudy', 'cloudy', 'rainy',
+      'rainy', 'cloudy', 'clear-night', 'clear-night', 'clear-night', 'partlycloudy',
+      'sunny', 'sunny', 'sunny', 'partlycloudy', 'partlycloudy', 'cloudy',
+      'partlycloudy', 'sunny', 'sunny', 'clear-night', 'clear-night', 'clear-night',
+      'partlycloudy', 'sunny', 'sunny', 'partlycloudy'
+    ];
+    var hTemps = [
+      72, 74, 73, 70, 67, 64,
+      62, 60, 58, 57, 56, 58,
+      62, 66, 70, 73, 74, 72,
+      69, 66, 63, 60, 58, 57,
+      59, 64, 69, 71
+    ];
+    var hRain = [
+      0, 0, 15, 30, 55, 70,
+      60, 25, 10, 0, 0, 0,
+      0, 0, 5, 10, 15, 20,
+      10, 0, 0, 0, 0, 0,
+      0, 5, 10, 15
+    ];
+    var hCloud = [
+      10, 12, 32, 48, 72, 88,
+      82, 60, 20, 12, 8, 28,
+      15, 10, 12, 26, 35, 50,
+      30, 14, 10, 8, 6, 10,
+      24, 15, 12, 28
+    ];
     for (var h = 0; h < hTemps.length; h++) {
       var hd = new Date(now.getTime() + (h + 1) * 3600000);
       hourly.push({
         datetime: hd.toISOString(),
         condition: hConds[h],
         temperature: hTemps[h],
-        precipitation_probability: hRain[h]
+        precipitation_probability: hRain[h],
+        cloud_coverage: hCloud[h],
+        wind_speed: 5 + (h % 6),
+        uv_index: h < 4 ? (5 - h) : 1
       });
     }
     var daily = [];
     var dSpecs = [
-      { cond: 'sunny', hi: 75, lo: 56, rain: 5 },
-      { cond: 'partlycloudy', hi: 73, lo: 54, rain: 15 },
-      { cond: 'rainy', hi: 66, lo: 51, rain: 70 },
-      { cond: 'partlycloudy', hi: 70, lo: 52, rain: 20 },
-      { cond: 'sunny', hi: 76, lo: 55, rain: 0 },
-      { cond: 'sunny', hi: 78, lo: 57, rain: 0 }
+      { cond: 'sunny', hi: 75, lo: 56, rain: 15, cloud: 18, wind: 6, gust: 12, hum: 46, dew: 48, uv: 5.4 },
+      { cond: 'partlycloudy', hi: 73, lo: 54, rain: 20, cloud: 34, wind: 7, gust: 14, hum: 52, dew: 50, uv: 4.9 },
+      { cond: 'rainy', hi: 66, lo: 51, rain: 75, cloud: 86, wind: 11, gust: 19, hum: 74, dew: 54, uv: 2.3 },
+      { cond: 'partlycloudy', hi: 70, lo: 52, rain: 25, cloud: 40, wind: 8, gust: 13, hum: 58, dew: 50, uv: 4.6 },
+      { cond: 'sunny', hi: 76, lo: 55, rain: 0, cloud: 8, wind: 5, gust: 9, hum: 44, dew: 47, uv: 5.8 },
+      { cond: 'sunny', hi: 78, lo: 57, rain: 0, cloud: 6, wind: 5, gust: 8, hum: 42, dew: 48, uv: 6.1 },
+      { cond: 'partlycloudy', hi: 74, lo: 55, rain: 10, cloud: 28, wind: 6, gust: 11, hum: 49, dew: 49, uv: 5.2 },
+      { cond: 'sunny', hi: 77, lo: 56, rain: 0, cloud: 10, wind: 5, gust: 10, hum: 45, dew: 48, uv: 5.7 }
     ];
     for (var d = 0; d < dSpecs.length; d++) {
       var dd = new Date(now.getTime() + d * 86400000);
@@ -459,7 +495,13 @@
         condition: dSpecs[d].cond,
         temperature: dSpecs[d].hi,
         templow: dSpecs[d].lo,
-        precipitation_probability: dSpecs[d].rain
+        precipitation_probability: dSpecs[d].rain,
+        cloud_coverage: dSpecs[d].cloud,
+        wind_speed: dSpecs[d].wind,
+        wind_gust_speed: dSpecs[d].gust,
+        humidity: dSpecs[d].hum,
+        dew_point: dSpecs[d].dew,
+        uv_index: dSpecs[d].uv
       });
     }
     if (cb) { cb(null, { daily: daily, hourly: hourly }); }

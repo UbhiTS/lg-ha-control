@@ -3674,8 +3674,8 @@
         var bh = Math.max(6, (rainPct / 100) * plotH);
         var by = baseLineY - bh;
         barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="url(#wRainBarGrad)" stroke="rgba(125,211,252,0.65)" stroke-width="1"/>';
-        if (rainPct >= 10 && (items.length <= 14 || k % 2 === 0)) {
-          barsHtml += '<text x="' + x.toFixed(1) + '" y="' + Math.max(padTop + 9, by - 3).toFixed(1) + '" text-anchor="middle" fill="#7dd3fc" font-size="10.5" font-weight="700">' + rainPct + '%</text>';
+        if (rainPct >= 15 && bh >= 13 && (items.length <= 14 || k % 2 === 0)) {
+          barsHtml += '<text x="' + x.toFixed(1) + '" y="' + (baseLineY - 3).toFixed(1) + '" text-anchor="middle" fill="#e0f2fe" font-size="9.5" font-weight="700">' + rainPct + '%</text>';
         }
       } else {
         // Subtle 3px baseline bar marker so the hourly rain-bar track is clear even at 0%
