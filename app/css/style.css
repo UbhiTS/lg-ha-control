@@ -7843,7 +7843,7 @@ body.is-grab-scrolling * {
   display: flex;
   -webkit-align-items: center;
   align-items: center;
-  padding: 5px 0;
+  padding: 2px 0;
 }
 
 .amb-rc-name {
@@ -8218,10 +8218,26 @@ body.is-grab-scrolling * {
 }
 
 /* Ambient Full-Screen Wall Calendar Slide */
+.ambient-overlay.is-cal-fullscreen {
+  padding: 18px 22px 12px 22px;
+}
+
+.ambient-overlay.is-cal-fullscreen .ambient-footer {
+  margin-top: 8px;
+}
+
+.ambient-slide-body.is-cal-full-body {
+  margin: 0;
+}
+
 .amb-cal-full {
   width: 100%;
   height: 100%;
-  padding: 22px 26px 20px 26px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  padding: 0;
 }
 
 .amb-cal-header {
@@ -8231,11 +8247,12 @@ body.is-grab-scrolling * {
   align-items: center;
   -webkit-justify-content: space-between;
   justify-content: space-between;
-  margin-bottom: 14px;
+  padding: 0 6px;
+  margin-bottom: 12px;
 }
 
 .amb-cal-month-title {
-  font-size: 32px;
+  font-size: 34px;
   font-weight: 700;
   color: #f8fafc;
   display: -webkit-flex;
@@ -8380,7 +8397,7 @@ body.is-grab-scrolling * {
 }
 
 .amb-cal-num {
-  font-size: 19px;
+  font-size: 21px;
   font-weight: 700;
   color: #e2e8f0;
   line-height: 1;
@@ -8388,14 +8405,14 @@ body.is-grab-scrolling * {
 
 .amb-cal-cell.is-today .amb-cal-num {
   display: inline-block;
-  min-width: 30px;
-  height: 30px;
-  line-height: 30px;
+  min-width: 32px;
+  height: 32px;
+  line-height: 32px;
   text-align: center;
   border-radius: 50%;
   background-color: #0ea5e9;
   color: #ffffff;
-  font-size: 17px;
+  font-size: 18px;
   padding: 0 4px;
 }
 
@@ -8425,15 +8442,15 @@ body.is-grab-scrolling * {
   display: flex;
   -webkit-align-items: center;
   align-items: center;
-  padding: 4px 8px;
-  margin-bottom: 5px;
-  border-radius: 8px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  border-radius: 9px;
   background-color: rgba(45, 212, 191, 0.16);
-  border-left: 3px solid #2dd4bf;
+  border-left: 3.5px solid #2dd4bf;
   color: #ccfbf1;
-  font-size: 13.5px;
+  font-size: 15px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.25;
   min-width: 0;
 }
 

@@ -3709,7 +3709,13 @@
     for (var i = 0; i < climates.length; i++) {
       var cl = climates[i];
       var cArea = client.getAreaName(cl.entity_id);
-      if (!cArea || cArea === 'Other' || cArea.toLowerCase() === 'home') { continue; }
+      if (!cArea || cArea === 'Other' || cArea.toLowerCase() === 'home') {
+        var derived = getFriendlyName(cl)
+          .replace(/\b(thermostat|hvac|climate|air\s*conditioner|heater|ac)\b/gi, '')
+          .replace(/\s+/g, ' ').trim();
+        if (!derived || derived.toLowerCase() === 'home' || derived.toLowerCase() === 'thermostat') { continue; }
+        cArea = derived;
+      }
       var attrs = cl.attributes || {};
       var rec = ensureRoom(cArea);
       if (attrs.current_temperature !== undefined && attrs.current_temperature !== null && !isNaN(parseFloat(attrs.current_temperature))) {
@@ -3729,7 +3735,16 @@
       var st = client.states[id];
       if (!isCleanIndoorClimateSensor(id, st)) { continue; }
       var sArea = client.getAreaName(id);
-      if (!sArea || sArea === 'Other' || sArea.toLowerCase() === 'home') { continue; }
+      if (!sArea || sArea === 'Other' || sArea.toLowerCase() === 'home') {
+        var sDerived = getFriendlyName(st)
+          .replace(/\b(thermostat|humidity|temperature|temp|sensor|air\s*\d+)\b/gi, '')
+          .replace(/\s+/g, ' ').trim();
+        if (sDerived && byRoom[sDerived.toLowerCase()]) {
+          sArea = byRoom[sDerived.toLowerCase()].name;
+        } else {
+          continue;
+        }
+      }
       var sAttrs = st.attributes || {};
       var sRec = ensureRoom(sArea);
       var val = parseFloat(st.state);
@@ -5454,7 +5469,7 @@
   function buildAmbientRoomClimatesPanelHtml() {
     var rooms = getRoomClimateSummaries();
     if (!rooms || rooms.length === 0) { return ''; }
-    var maxRooms = Math.min(7, rooms.length);
+    var maxRooms = Math.min(8, rooms.length);
     var shown = rooms.slice(0, maxRooms);
 
     // Detect Fahrenheit vs Celsius dynamically (100% generic across any HA locale)
@@ -5604,7 +5619,7 @@
     );
   }
 
-  function buildAmbientHomeSlideHtml(now, fullDateStr) {
+  function buildAmbientHomeSlideHtml(now, fullDateStr, timeStr, peopleHtml) {
     var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     var shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     var y = now.getFullYear();
@@ -5652,7 +5667,7 @@
       eventsByDk[ev.dk].push(ev);
     }
 
-    var maxChipsPerCell = totalRows === 5 ? 3 : 2;
+    var maxChipsPerCell = totalRows === 5 ? 4 : 3;
     var gridHtml =
       '<div class="amb-cal-dow-row">' +
         '<div class="is-wknd">Sunday</div><div>Monday</div><div>Tuesday</div><div>Wednesday</div><div>Thursday</div><div>Friday</div><div class="is-wknd">Saturday</div>' +
@@ -5705,7 +5720,7 @@
     }
 
     return (
-      '<div class="ambient-panel amb-cal-full">' +
+      '<div class="amb-cal-full">' +
         '<div class="amb-cal-header">' +
           '<div class="amb-cal-month-title">' +
             '<i class="mdi mdi-calendar-month" style="color:#38bdf8;margin-right:12px;"></i>' +
@@ -5717,7 +5732,8 @@
               '<span><i class="amb-cal-leg-dot birthday"></i>Birthdays</span>' +
               '<span><i class="amb-cal-leg-dot holiday"></i>Holidays</span>' +
             '</div>' +
-            '<div class="amb-cal-today-badge">' + escapeHtml(fullDateStr) + '</div>' +
+            (peopleHtml ? ('<div class="ambient-people" style="margin-right:12px;">' + peopleHtml + '</div>') : '') +
+            '<div class="ambient-top-clock" style="margin-left:0;"><strong>' + escapeHtml(timeStr || '') + '</strong><span>' + escapeHtml(fullDateStr) + '</span></div>' +
           '</div>' +
         '</div>' +
         '<div class="amb-cal-grid-wrap">' + gridHtml + '</div>' +
@@ -5751,7 +5767,7 @@
 
     var ov = document.getElementById('ambient-overlay');
     if (ov && ambientActive) {
-      ov.className = 'ambient-overlay slide-' + (safeIdx % 4);
+      ov.className = 'ambient-overlay slide-' + (safeIdx % 4) + (slideId === 'home' ? ' is-cal-fullscreen' : '');
     }
 
     // Presence pills (person.*)
@@ -5900,7 +5916,7 @@
     } else if (slideId === 'weather') {
       bodyHtml = '<div class="ambient-slide-body">' + buildAmbientWeatherSlideHtml(now, w, indoorAvg) + '</div>';
     } else {
-      bodyHtml = '<div class="ambient-slide-body">' + buildAmbientHomeSlideHtml(now, fullDateStr) + '</div>';
+      bodyHtml = '<div class="ambient-slide-body is-cal-full-body">' + buildAmbientHomeSlideHtml(now, fullDateStr, timeStr, peopleHtml) + '</div>';
     }
 
     var dotsHtml = '<div class="ambient-dots">';
@@ -5909,7 +5925,7 @@
     }
     dotsHtml += '</div>';
 
-    stage.innerHTML =
+    var topBarHtml = slideId === 'home' ? '' : (
       '<div class="ambient-top">' +
         '<div class="ambient-brand">' +
           '<i class="mdi mdi-home-assistant"></i><span>Home Assistant</span>' +
@@ -5919,7 +5935,11 @@
           '<div class="ambient-people">' + peopleHtml + '</div>' +
           (slideId !== 'clock' ? '<div class="ambient-top-clock"><strong>' + escapeHtml(timeStr) + '</strong><span>' + escapeHtml(formatShortMonthDay(now)) + '</span></div>' : '') +
         '</div>' +
-      '</div>' +
+      '</div>'
+    );
+
+    stage.innerHTML =
+      topBarHtml +
       bodyHtml +
       '<div class="ambient-footer">' +
         dotsHtml +
