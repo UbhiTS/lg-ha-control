@@ -8217,22 +8217,33 @@ body.is-grab-scrolling * {
   color: #86efac;
 }
 
-/* Ambient Full-Screen Wall Calendar Slide */
+/* Ambient Full-Screen Wall Calendar Slide (explicit webOS 3.5 / Chromium 38 flex + px sizing) */
 .ambient-overlay.is-cal-fullscreen {
-  padding: 18px 22px 12px 22px;
+  padding: 14px 16px 10px 16px;
 }
 
 .ambient-overlay.is-cal-fullscreen .ambient-footer {
+  height: 14px;
   margin-top: 8px;
 }
 
 .ambient-slide-body.is-cal-full-body {
   margin: 0;
+  width: 100%;
+  height: 1034px;
+  -webkit-flex: 1 0 auto;
+  flex: 1 0 auto;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
 }
 
 .amb-cal-full {
   width: 100%;
-  height: 100%;
+  height: 1034px;
+  -webkit-flex: 1 0 auto;
+  flex: 1 0 auto;
   display: -webkit-flex;
   display: flex;
   -webkit-flex-direction: column;
@@ -8241,14 +8252,17 @@ body.is-grab-scrolling * {
 }
 
 .amb-cal-header {
+  height: 44px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: center;
   align-items: center;
   -webkit-justify-content: space-between;
   justify-content: space-between;
-  padding: 0 6px;
-  margin-bottom: 12px;
+  padding: 0 4px;
+  margin-bottom: 8px;
 }
 
 .amb-cal-month-title {
@@ -8310,9 +8324,10 @@ body.is-grab-scrolling * {
 }
 
 .amb-cal-grid-wrap {
-  -webkit-flex: 1;
-  flex: 1;
-  min-height: 0;
+  width: 100%;
+  height: 982px;
+  -webkit-flex: 1 0 auto;
+  flex: 1 0 auto;
   display: -webkit-flex;
   display: flex;
   -webkit-flex-direction: column;
@@ -8320,17 +8335,21 @@ body.is-grab-scrolling * {
 }
 
 .amb-cal-dow-row {
+  height: 22px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
   display: -webkit-flex;
   display: flex;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .amb-cal-dow-row > div {
-  -webkit-flex: 1;
-  flex: 1;
+  -webkit-flex: 1 0 0px;
+  flex: 1 0 0px;
+  width: 14.285%;
   text-align: left;
   padding: 0 12px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.9px;
@@ -8342,22 +8361,34 @@ body.is-grab-scrolling * {
 }
 
 .amb-cal-week-row {
-  -webkit-flex: 1;
-  flex: 1;
+  width: 100%;
+  -webkit-flex: 1 0 0px;
+  flex: 1 0 0px;
   min-height: 0;
   display: -webkit-flex;
   display: flex;
+  -webkit-align-items: stretch;
+  align-items: stretch;
+}
+
+.amb-cal-grid-wrap.rows-5 .amb-cal-week-row {
+  height: 190px;
+}
+
+.amb-cal-grid-wrap.rows-6 .amb-cal-week-row {
+  height: 158px;
 }
 
 .amb-cal-cell {
-  -webkit-flex: 1;
-  flex: 1;
+  -webkit-flex: 1 0 0px;
+  flex: 1 0 0px;
+  width: 14.285%;
   min-width: 0;
-  margin: 4px;
-  padding: 10px 11px 8px 11px;
+  margin: 3.5px;
+  padding: 11px 12px 9px 12px;
   border-radius: 14px;
-  background-color: rgba(255, 255, 255, 0.028);
-  border: 1px solid rgba(255, 255, 255, 0.055);
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
   display: -webkit-flex;
   display: flex;
   -webkit-flex-direction: column;
@@ -8365,8 +8396,16 @@ body.is-grab-scrolling * {
   overflow: hidden;
 }
 
+.amb-cal-grid-wrap.rows-5 .amb-cal-cell {
+  height: 183px;
+}
+
+.amb-cal-grid-wrap.rows-6 .amb-cal-cell {
+  height: 151px;
+}
+
 .amb-cal-cell.is-wknd {
-  background-color: rgba(15, 23, 42, 0.42);
+  background-color: rgba(15, 23, 42, 0.44);
 }
 
 .amb-cal-cell.is-past {
@@ -8383,7 +8422,7 @@ body.is-grab-scrolling * {
   background: -webkit-linear-gradient(155deg, rgba(14, 165, 233, 0.22) 0%, rgba(15, 23, 42, 0.52) 100%);
   background: linear-gradient(155deg, rgba(14, 165, 233, 0.22) 0%, rgba(15, 23, 42, 0.52) 100%);
   border: 2px solid #38bdf8;
-  box-shadow: 0 0 20px rgba(56, 189, 248, 0.24);
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.26);
 }
 
 .amb-cal-cell-head {
@@ -8393,11 +8432,11 @@ body.is-grab-scrolling * {
   align-items: center;
   -webkit-justify-content: space-between;
   justify-content: space-between;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .amb-cal-num {
-  font-size: 21px;
+  font-size: 23px;
   font-weight: 700;
   color: #e2e8f0;
   line-height: 1;
@@ -8405,23 +8444,23 @@ body.is-grab-scrolling * {
 
 .amb-cal-cell.is-today .amb-cal-num {
   display: inline-block;
-  min-width: 32px;
-  height: 32px;
-  line-height: 32px;
+  min-width: 34px;
+  height: 34px;
+  line-height: 34px;
   text-align: center;
   border-radius: 50%;
   background-color: #0ea5e9;
   color: #ffffff;
-  font-size: 18px;
+  font-size: 19px;
   padding: 0 4px;
 }
 
 .amb-cal-today-tag {
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 8px;
   background-color: rgba(56, 189, 248, 0.24);
   color: #7dd3fc;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.6px;
 }
@@ -8442,13 +8481,13 @@ body.is-grab-scrolling * {
   display: flex;
   -webkit-align-items: center;
   align-items: center;
-  padding: 6px 10px;
+  padding: 7px 10px;
   margin-bottom: 6px;
   border-radius: 9px;
   background-color: rgba(45, 212, 191, 0.16);
-  border-left: 3.5px solid #2dd4bf;
+  border-left: 4px solid #2dd4bf;
   color: #ccfbf1;
-  font-size: 15px;
+  font-size: 15.5px;
   font-weight: 600;
   line-height: 1.25;
   min-width: 0;

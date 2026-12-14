@@ -682,8 +682,10 @@
     var hasHigh = attrs.target_temp_high !== undefined && attrs.target_temp_high !== null;
     var hasTemp = attrs.temperature !== undefined && attrs.temperature !== null;
     var step = attrs.target_temp_step || 1;
-    var minT = attrs.min_temp !== undefined && attrs.min_temp !== null ? attrs.min_temp : 45;
-    var maxT = attrs.max_temp !== undefined && attrs.max_temp !== null ? attrs.max_temp : 90;
+    var isClimC = (attrs.current_temperature !== undefined && attrs.current_temperature !== null && parseFloat(attrs.current_temperature) < 42) ||
+      (attrs.temperature !== undefined && attrs.temperature !== null && parseFloat(attrs.temperature) < 42);
+    var minT = attrs.min_temp !== undefined && attrs.min_temp !== null ? attrs.min_temp : (isClimC ? 10 : 45);
+    var maxT = attrs.max_temp !== undefined && attrs.max_temp !== null ? attrs.max_temp : (isClimC ? 32 : 90);
 
     if (mode === 'off') {
       return { kind: 'off', display: 'OFF', step: step, min: minT, max: maxT };
@@ -3376,40 +3378,63 @@
         '</div>' +
       '</div>';
 
-    // 2. FOUR 24H SPARKLINE TELEMETRY CARDS
+    // 2. ADAPTIVE TELEMETRY KPI ROW (100% generic: shows Solar/Battery/Grid when present, or Lights/Security/Climate otherwise)
     var loadKw = eSnap.houseKw !== null ? eSnap.houseKw : 0;
     var loadBadge = loadKw < 2.5 ? 'Baseload Calm' : (loadKw < 5 ? 'Moderate Load' : 'Peak Load');
     var loadBadgeCls = loadKw < 2.5 ? '' : (loadKw < 5 ? ' warn' : ' high');
     var loadVals = extractSeriesValues(eSnap.cfg.loadPowerId, loadKw);
 
+    var hasSolarKpi = eSnap.solarKwh !== null || eSnap.solarKw !== null;
     var solarActive = eSnap.solarKw !== null && eSnap.solarKw >= 0.05;
     var solarVals = extractSeriesValues(eSnap.cfg.solarPowerId, eSnap.solarKw || 0);
 
+    var hasGridKpi = eSnap.gridInKwh !== null || eSnap.gridOutKwh !== null || eSnap.gridKw !== null;
     var batSoc = eSnap.batSoc !== null ? Math.round(eSnap.batSoc) : null;
+    var hasBatteryKpi = batSoc !== null || eSnap.batKw !== null;
     var batVals = extractSeriesValues(eSnap.cfg.batterySocId, batSoc !== null ? batSoc : 0);
 
+    var isHomeC = (tempUnit && tempUnit.indexOf('C') !== -1) || (indoorMean !== null && indoorMean < 42);
+    var cLo = isHomeC ? 18.5 : 65;
+    var cHi = isHomeC ? 24 : 75;
     var firstClimId = null;
     for (var cid in climateSensorSet) { if (climateSensorSet.hasOwnProperty(cid)) { firstClimId = cid; break; } }
-    var tempVals = extractSeriesValues(firstClimId, indoorMean !== null ? indoorMean : 70);
-    var climBand = (indoorMean !== null && indoorMean >= 65 && indoorMean <= 75) ? 'Optimal Band' : (indoorMean !== null && indoorMean < 65 ? 'Cool' : 'Warm');
+    var tempVals = extractSeriesValues(firstClimId, indoorMean !== null ? indoorMean : (isHomeC ? 21 : 70));
+    var climBand = (indoorMean !== null && indoorMean >= cLo && indoorMean <= cHi) ? 'Optimal Band' : (indoorMean !== null && indoorMean < cLo ? 'Cool' : 'Warm');
     var climBandCls = climBand === 'Optimal Band' ? '' : ' warn';
     var climSub = (indoorCnt > 0 ? (indoorCnt + '-zone mean') : 'Indoor climate') +
       (eSnap.hasWater ? (' \u00B7 Water ' + formatUtilityAmount(eSnap.waterVal, eSnap.waterUnit) + ' today') : '');
 
-    var kpiRowHtml =
-      '<div class="cockpit-kpi-row">' +
-        // KPI 1: Live House Load (24h)
+    var kpiCards = [];
+
+    // KPI 1: Live House Load (if energy exists) or Lights Overview
+    if (eSnap.hasEnergy) {
+      kpiCards.push(
         '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-load" data-jump="energy">' +
           '<div>' +
             '<div class="cockpit-kpi-label">Live House Load (24h)</div>' +
-            '<div class="cockpit-kpi-val">' + escapeHtml(eSnap.hasEnergy ? formatPower(eSnap.houseKw) : (lightsOn + ' Lights On')) + '</div>' +
-            '<div class="cockpit-kpi-badge' + loadBadgeCls + '">' + escapeHtml(eSnap.hasEnergy ? loadBadge : 'Live Status') + '</div>' +
-            '<div class="cockpit-kpi-sub">' + escapeHtml(batSoc !== null ? ('Battery ' + batSoc + '%') : (eSnap.houseKwh !== null ? ('Today ' + formatKwh(eSnap.houseKwh)) : (allLights.length + ' total lights'))) + '</div>' +
+            '<div class="cockpit-kpi-val">' + escapeHtml(eSnap.houseKw !== null ? formatPower(eSnap.houseKw) : formatKwh(eSnap.houseKwh)) + '</div>' +
+            '<div class="cockpit-kpi-badge' + loadBadgeCls + '">' + escapeHtml(loadBadge) + '</div>' +
+            '<div class="cockpit-kpi-sub">' + escapeHtml(batSoc !== null ? ('Battery ' + batSoc + '%') : (eSnap.houseKwh !== null ? ('Today ' + formatKwh(eSnap.houseKwh)) : 'Live electrical load')) + '</div>' +
           '</div>' +
           '<div class="cockpit-spark-wrap">' + buildSparklineSvg(loadVals, '#38bdf8', 'spLoad', true) + '</div>' +
-        '</div>' +
+        '</div>'
+      );
+    } else {
+      kpiCards.push(
+        '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-lights" data-jump="lights">' +
+          '<div>' +
+            '<div class="cockpit-kpi-label">Lighting</div>' +
+            '<div class="cockpit-kpi-val">' + lightsOn + ' On</div>' +
+            '<div class="cockpit-kpi-badge' + (lightsOn > 0 ? ' solar' : '') + '">' + (lightsOn > 0 ? 'Active Now' : 'All Off') + '</div>' +
+            '<div class="cockpit-kpi-sub">' + allLights.length + ' lights' + (allFans.length > 0 ? (' \u00B7 ' + fansOn + ' fan' + (fansOn === 1 ? '' : 's') + ' on') : '') + '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }
 
-        // KPI 2: Solar Generation (24h)
+    // KPI 2: Solar Generation (when solar exists) or Lighting / Security fallback
+    if (hasSolarKpi) {
+      kpiCards.push(
         '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-solar" data-jump="energy">' +
           '<div>' +
             '<div class="cockpit-kpi-label">Solar Generation (24h)</div>' +
@@ -3418,35 +3443,71 @@
             '<div class="cockpit-kpi-sub">' + escapeHtml(eSnap.forecastTomorrow !== null ? ('Tomorrow forecast ' + formatKwh(eSnap.forecastTomorrow)) : (eSnap.selfPoweredPct !== null ? (eSnap.selfPoweredPct + '% self-powered today') : 'Daily solar production')) + '</div>' +
           '</div>' +
           '<div class="cockpit-spark-wrap">' + buildSparklineSvg(solarVals, '#a3e635', 'spSolar', true) + '</div>' +
-        '</div>' +
+        '</div>'
+      );
+    } else if (eSnap.hasEnergy) {
+      kpiCards.push(
+        '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-lights" data-jump="lights">' +
+          '<div>' +
+            '<div class="cockpit-kpi-label">Lighting &amp; Fans</div>' +
+            '<div class="cockpit-kpi-val">' + lightsOn + ' On</div>' +
+            '<div class="cockpit-kpi-badge' + (lightsOn > 0 ? ' solar' : '') + '">' + (lightsOn > 0 ? 'Lights Active' : 'All Off') + '</div>' +
+            '<div class="cockpit-kpi-sub">' + allLights.length + ' total lights' + (allFans.length > 0 ? (' \u00B7 ' + fansOn + ' fan' + (fansOn === 1 ? '' : 's')) : '') + '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }
 
-        // KPI 3: Net Grid Analog Gauge (only when grid data exists)
-        ((eSnap.gridInKwh !== null || eSnap.gridOutKwh !== null || eSnap.gridKw !== null) ? buildNetGridGaugeCardHtml(eSnap) : '') +
+    // KPI 3: Net Grid Analog Gauge (only when grid data exists)
+    if (hasGridKpi) {
+      kpiCards.push(buildNetGridGaugeCardHtml(eSnap));
+    }
 
-        // KPI 4: Home Battery (24h)
+    // KPI 4: Home Battery (when battery exists) or Doors & Security fallback
+    if (hasBatteryKpi) {
+      kpiCards.push(
         '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-bat" data-jump="energy">' +
           '<div>' +
             '<div class="cockpit-kpi-label">Home Battery (24h)</div>' +
-            '<div class="cockpit-kpi-val">' + escapeHtml(batSoc !== null ? (batSoc + '%') : (eSnap.gridKw !== null ? formatPower(eSnap.gridKw) : '--')) + '</div>' +
-            '<div class="cockpit-kpi-badge">' + escapeHtml(batSoc !== null ? (eSnap.batKw !== null && eSnap.batKw < -0.02 ? ('Charging ' + formatPower(-eSnap.batKw)) : (eSnap.batKw !== null && eSnap.batKw > 0.02 ? ('Discharging ' + formatPower(eSnap.batKw)) : (batSoc + '%'))) : 'Grid') + '</div>' +
+            '<div class="cockpit-kpi-val">' + escapeHtml(batSoc !== null ? (batSoc + '%') : formatPower(eSnap.batKw)) + '</div>' +
+            '<div class="cockpit-kpi-badge">' + escapeHtml(batSoc !== null ? (eSnap.batKw !== null && eSnap.batKw < -0.02 ? ('Charging ' + formatPower(-eSnap.batKw)) : (eSnap.batKw !== null && eSnap.batKw > 0.02 ? ('Discharging ' + formatPower(eSnap.batKw)) : (batSoc + '%'))) : 'Battery') + '</div>' +
             '<div class="cockpit-kpi-sub">' + escapeHtml(eSnap.batReserve !== null ? ('Backup reserve ' + Math.round(eSnap.batReserve) + '% \u00B7 TOU buffer') : 'Backup storage &amp; TOU buffer') + '</div>' +
           '</div>' +
           '<div class="cockpit-spark-wrap">' + buildSparklineSvg(batVals, '#10b981', 'spBat', true) + '</div>' +
-        '</div>' +
+        '</div>'
+      );
+    } else {
+      var secCount = allCovers.length + allLocks.length + allSensors.length;
+      kpiCards.push(
+        '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-sec" data-jump="security">' +
+          '<div>' +
+            '<div class="cockpit-kpi-label">Doors &amp; Security</div>' +
+            '<div class="cockpit-kpi-val">' + (openCount > 0 ? (openCount + ' Open') : 'Secure') + '</div>' +
+            '<div class="cockpit-kpi-badge' + (openCount > 0 ? ' high' : '') + '">' + (openCount > 0 ? 'Attention' : 'All Closed') + '</div>' +
+            '<div class="cockpit-kpi-sub">' + (secCount > 0 ? (secCount + ' monitored sensors &amp; locks') : (homeResidents + ' resident' + (homeResidents === 1 ? '' : 's') + ' home')) + '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }
 
-        // KPI 5: YTD Net Grid as of Today across Past Years (or Indoor Climate fallback)
-        (yearlyNetCurvesCache.length > 0
-          ? buildHomePastYearsCardHtml(eSnap, now)
-          : ('<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-climate" data-jump="thermostats">' +
-              '<div>' +
-                '<div class="cockpit-kpi-label">Indoor Climate (24h)</div>' +
-                '<div class="cockpit-kpi-val">' + escapeHtml(indoorMean !== null ? (indoorMean.toFixed(1) + tempUnit) : '--') + '</div>' +
-                '<div class="cockpit-kpi-badge' + climBandCls + '">' + escapeHtml(climBand) + '</div>' +
-                '<div class="cockpit-kpi-sub">' + escapeHtml(climSub) + '</div>' +
-              '</div>' +
-              '<div class="cockpit-spark-wrap">' + buildSparklineSvg(tempVals, '#06b6d4', 'spClim', false) + '</div>' +
-            '</div>')) +
-      '</div>';
+    // KPI 5: YTD Net Grid as of Today across Past Years (or Indoor Climate fallback)
+    if (yearlyNetCurvesCache.length > 0) {
+      kpiCards.push(buildHomePastYearsCardHtml(eSnap, now));
+    } else {
+      kpiCards.push(
+        '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-climate" data-jump="thermostats">' +
+          '<div>' +
+            '<div class="cockpit-kpi-label">Indoor Climate (24h)</div>' +
+            '<div class="cockpit-kpi-val">' + escapeHtml(indoorMean !== null ? (indoorMean.toFixed(1) + tempUnit) : '--') + '</div>' +
+            '<div class="cockpit-kpi-badge' + climBandCls + '">' + escapeHtml(climBand) + '</div>' +
+            '<div class="cockpit-kpi-sub">' + escapeHtml(climSub) + '</div>' +
+          '</div>' +
+          '<div class="cockpit-spark-wrap">' + buildSparklineSvg(tempVals, '#06b6d4', 'spClim', false) + '</div>' +
+        '</div>'
+      );
+    }
+
+    var kpiRowHtml = '<div class="cockpit-kpi-row">' + kpiCards.join('') + '</div>';
 
     // 3. BOTTOM 3-COLUMN BENTO ROW: Weather/Clock | Energy Distribution + 4 Vertical Bars | Monthly Calendar
     var centerColHtml = '';
@@ -5736,7 +5797,7 @@
             '<div class="ambient-top-clock" style="margin-left:0;"><strong>' + escapeHtml(timeStr || '') + '</strong><span>' + escapeHtml(fullDateStr) + '</span></div>' +
           '</div>' +
         '</div>' +
-        '<div class="amb-cal-grid-wrap">' + gridHtml + '</div>' +
+        '<div class="amb-cal-grid-wrap rows-' + totalRows + '">' + gridHtml + '</div>' +
       '</div>'
     );
   }
