@@ -7425,8 +7425,7 @@ body.is-grab-scrolling * {
   flex-direction: column;
 }
 
-.amb-astro-half .weather-sun-top-card,
-.amb-astro-half .weather-moon-card {
+.amb-astro-half .weather-sun-top-card {
   margin: 0;
   -webkit-flex: 1;
   flex: 1;
@@ -7437,6 +7436,54 @@ body.is-grab-scrolling * {
   flex-direction: column;
   -webkit-justify-content: space-between;
   justify-content: space-between;
+}
+
+.amb-astro-half .weather-moon-card {
+  margin: 0;
+  padding: 12px 12px;
+  -webkit-flex: 1;
+  flex: 1;
+  height: auto;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: row;
+  flex-direction: row;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.amb-astro-half .wmoon-svg {
+  width: 54px;
+  height: 54px;
+  margin-right: 8px;
+}
+
+.amb-astro-half .wmoon-svg svg {
+  width: 54px;
+  height: 54px;
+}
+
+.amb-astro-half .wmoon-phase {
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+.amb-astro-half .wmoon-sub {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.amb-astro-half .wmoon-full-pill {
+  padding: 4px 9px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.amb-astro-half .wmoon-next-meta {
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .amb-daily-list {

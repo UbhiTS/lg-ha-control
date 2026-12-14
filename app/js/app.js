@@ -5405,7 +5405,7 @@
         '<div class="ambient-col-stack">' +
           '<div class="ambient-panel amb-astro-pair">' +
             '<div class="amb-astro-half">' + buildSunArcSvg(sunSt, now) + '</div>' +
-            '<div class="amb-astro-half">' + buildMoonPhaseCardHtml(now, true) + '</div>' +
+            '<div class="amb-astro-half">' + buildMoonPhaseCardHtml(now) + '</div>' +
           '</div>' +
           '<div class="ambient-panel amb-outlook-compact">' +
             '<div class="amb-sub-title" style="margin:0 0 6px 0;">' + dLim + '-Day Outlook</div>' +
