@@ -2708,17 +2708,24 @@
       '</svg>';
 
     if (wideMode) {
+      var spHtml = eSnap.selfPoweredPct !== null
+        ? '<div class="amb-net-chip sp"><i class="mdi mdi-leaf"></i><span>Self-Powered</span><strong>' + Math.round(eSnap.selfPoweredPct) + '%</strong></div>'
+        : '';
       return (
-        '<div class="amb-twin-gauge-card">' +
-          '<div class="ckpi-gauge-head">' +
-            '<div class="amb-tg-title">' + escapeHtml(titleTxt) + '</div>' +
-            '<div class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</div>' +
+        '<div class="amb-net-hero">' +
+          '<div class="amb-net-hero-left">' +
+            '<div class="amb-net-hero-head">' +
+              '<span class="amb-net-hero-kicker">' + escapeHtml(titleTxt) + '</span>' +
+              '<span class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</span>' +
+            '</div>' +
+            '<div class="amb-net-hero-val' + netCls + '">' + escapeHtml(netStr) + '</div>' +
+            '<div class="amb-net-hero-splits">' +
+              spHtml +
+              '<div class="amb-net-chip exp"><i class="mdi mdi-arrow-up"></i><span>Export</span><strong>' + exp.toFixed(1) + '</strong></div>' +
+              '<div class="amb-net-chip imp"><i class="mdi mdi-arrow-down"></i><span>Import</span><strong>' + imp.toFixed(1) + '</strong></div>' +
+            '</div>' +
           '</div>' +
-          '<div class="amb-tg-dial">' + svgHtml + '</div>' +
-          '<div class="amb-tg-foot">' +
-            '<span class="amb-tg-val' + netCls + '">' + escapeHtml(netStr) + '</span>' +
-            '<span class="amb-tg-sub">' + escapeHtml(splitStr) + '</span>' +
-          '</div>' +
+          '<div class="amb-net-hero-dial">' + svgHtml + '</div>' +
         '</div>'
       );
     }
@@ -5018,9 +5025,9 @@
     }
     hrHtml += '</div>';
 
-    // 7-day forecast bars (uses full height cleanly!)
+    // 5-day forecast bars (compact so Sun/Moon + 5-Day + Indoor Room Climates breathe cleanly!)
     var dHtml = '<div class="amb-daily-list">';
-    var dLim = Math.min(7, daily.length);
+    var dLim = Math.min(5, daily.length);
     if (dLim > 0) {
       var minAll = 999;
       var maxAll = -999;
@@ -5050,8 +5057,8 @@
         }
         dHtml +=
           '<div class="cw-daily-row amb-d-row">' +
-            '<div class="cw-d-day" style="width:62px;">' + escapeHtml(dLbl) + '</div>' +
-            '<div class="cw-d-ic">' + buildWeatherIconSvg(dCond, 26) + '</div>' +
+            '<div class="cw-d-day" style="width:58px;">' + escapeHtml(dLbl) + '</div>' +
+            '<div class="cw-d-ic">' + buildWeatherIconSvg(dCond, 24) + '</div>' +
             '<div class="amb-d-pop">' + (dPop >= 15 ? ('<i class="mdi mdi-water"></i>' + dPop + '%') : '') + '</div>' +
             '<div class="cw-d-lo">' + (loV !== undefined ? (Math.round(loV) + tempUnit) : '--') + '</div>' +
             '<div class="cw-d-track"><div class="cw-d-fill" style="left:' + lPct + '%;width:' + wPct + '%;"></div>' + dotHtml + '</div>' +
@@ -5061,11 +5068,13 @@
     }
     dHtml += '</div>';
 
+    var roomClimatesPanelHtml = buildAmbientRoomClimatesPanelHtml();
+
     return (
       '<div class="ambient-split-2">' +
         '<div class="ambient-panel amb-weather-hero-panel">' +
           '<div class="amb-w-hero-top">' +
-            '<div>' + buildWeatherIconSvg(cond, 108) + '</div>' +
+            '<div>' + buildWeatherIconSvg(cond, 104) + '</div>' +
             '<div class="amb-w-hero-txt">' +
               '<div class="amb-w-big-temp">' + escapeHtml(curStr) + '</div>' +
               '<div class="amb-w-big-cond">' + escapeHtml(condLbl) + (hiLoStr ? (' <span class="amb-w-hilo">' + escapeHtml(hiLoStr) + '</span>') : '') + '</div>' +
@@ -5082,10 +5091,11 @@
             '<div class="amb-astro-half">' + buildSunArcSvg(sunSt, now) + '</div>' +
             '<div class="amb-astro-half">' + buildMoonPhaseCardHtml(now) + '</div>' +
           '</div>' +
-          '<div class="ambient-panel" style="flex:1;">' +
-            '<div class="amb-sub-title" style="margin-top:0;">' + dLim + '-Day Outlook</div>' +
+          '<div class="ambient-panel amb-outlook-compact">' +
+            '<div class="amb-sub-title" style="margin:0 0 6px 0;">' + dLim + '-Day Outlook</div>' +
             dHtml +
           '</div>' +
+          roomClimatesPanelHtml +
         '</div>' +
       '</div>'
     );
@@ -5114,70 +5124,224 @@
           '<div class="amb-vbars-wrap">' + buildVerticalPowerBarsHtml(eSnap) + '</div>' +
         '</div>' +
         '<div class="ambient-col-stack">' +
-          '<div class="amb-twin-gauges">' +
-            buildSelfPoweredGaugeCardHtml(eSnap) +
-            buildNetGridGaugeCardHtml(eSnap, true) +
-          '</div>' +
+          '<div class="amb-gauge-box">' + buildNetGridGaugeCardHtml(eSnap, true) + '</div>' +
           '<div style="flex:1;display:-webkit-flex;display:flex;flex-direction:column;">' + rightBottomHtml + '</div>' +
         '</div>' +
       '</div>'
     );
   }
 
+  function buildRoomClimateRingSvg(temp, color, compact) {
+    var size = compact ? 74 : 112;
+    var cx = compact ? 37 : 56;
+    var cy = compact ? 38 : 56;
+    var r = compact ? 28 : 42;
+    var sw = compact ? 6 : 8;
+    var startDeg = 225;
+    var sweepTotal = 270;
+
+    function polar(deg) {
+      var rad = (deg * Math.PI) / 180;
+      return {
+        x: cx + Math.cos(rad) * r,
+        y: cy - Math.sin(rad) * r
+      };
+    }
+
+    function arcPath(dStart, dEnd, sweepLen) {
+      var p1 = polar(dStart);
+      var p2 = polar(dEnd);
+      var largeArc = sweepLen > 180 ? 1 : 0;
+      return 'M ' + p1.x.toFixed(1) + ' ' + p1.y.toFixed(1) +
+        ' A ' + r + ' ' + r + ' 0 ' + largeArc + ' 1 ' + p2.x.toFixed(1) + ' ' + p2.y.toFixed(1);
+    }
+
+    var trackD = arcPath(startDeg, -45, sweepTotal);
+    var activeHtml = '';
+    var valTxt = '--';
+    if (temp !== null && !isNaN(temp)) {
+      valTxt = Math.round(temp) + '\u00B0';
+      var frac = (temp - 50) / 35;
+      if (frac < 0.04) { frac = 0.04; }
+      if (frac > 1) { frac = 1; }
+      var curSweep = frac * sweepTotal;
+      var endDeg = startDeg - curSweep;
+      var activeD = arcPath(startDeg, endDeg, curSweep);
+      var dotP = polar(endDeg);
+      activeHtml =
+        '<path d="' + activeD + '" fill="none" stroke="' + color + '" stroke-width="' + (sw + 5) + '" stroke-linecap="round" opacity="0.22"/>' +
+        '<path d="' + activeD + '" fill="none" stroke="' + color + '" stroke-width="' + sw + '" stroke-linecap="round"/>' +
+        '<circle cx="' + dotP.x.toFixed(1) + '" cy="' + dotP.y.toFixed(1) + '" r="' + (compact ? '3.4' : '4.6') + '" fill="#ffffff" stroke="' + color + '" stroke-width="1.8"/>';
+    }
+
+    return (
+      '<svg viewBox="0 0 ' + size + ' ' + (compact ? 68 : 106) + '" width="' + size + '" height="' + (compact ? 68 : 106) + '">' +
+        '<path d="' + trackD + '" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="' + sw + '" stroke-linecap="round"/>' +
+        activeHtml +
+        '<text x="' + cx + '" y="' + (compact ? 45 : 64) + '" text-anchor="middle" fill="#ffffff" font-size="' + (compact ? 20 : 28) + '" font-weight="700">' + escapeHtml(valTxt) + '</text>' +
+      '</svg>'
+    );
+  }
+
+  function buildAmbientRoomClimatesPanelHtml() {
+    var rooms = getRoomClimateSummaries();
+    if (!rooms || rooms.length === 0) { return ''; }
+    var maxRooms = Math.min(6, rooms.length);
+    var cardsHtml = '';
+    for (var ri = 0; ri < maxRooms; ri++) {
+      var rm = rooms[ri];
+      var tVal = rm.temp;
+      var tColor = '#38bdf8';
+      var tBand = 'Cool';
+      var tCls = 'cool';
+      if (tVal !== null) {
+        if (tVal >= 76) { tColor = '#fb7185'; tBand = 'Hot'; tCls = 'hot'; }
+        else if (tVal >= 72) { tColor = '#f59e0b'; tBand = 'Warm'; tCls = 'warm'; }
+        else if (tVal >= 66) { tColor = '#22c55e'; tBand = 'Optimal'; tCls = 'opt'; }
+      }
+
+      var humHtml = '';
+      if (rm.hum !== null) {
+        var hPct = Math.max(0, Math.min(100, Math.round(rm.hum)));
+        var hCol = hPct < 35 ? '#fbbf24' : (hPct <= 55 ? '#38bdf8' : '#818cf8');
+        humHtml =
+          '<div class="amb-rm-hum-wrap">' +
+            '<div class="amb-rm-hum-head"><span><i class="mdi mdi-water-percent" style="color:' + hCol + ';"></i>' + hPct + '%</span></div>' +
+            '<div class="amb-rm-hum-track">' +
+              '<div class="amb-rm-hum-ideal"></div>' +
+              '<div class="amb-rm-hum-fill" style="width:' + hPct + '%;background-color:' + hCol + ';"></div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      cardsHtml +=
+        '<div class="amb-room-card is-weather-mini">' +
+          '<div class="amb-rm-ring">' + buildRoomClimateRingSvg(tVal, tColor, true) + '</div>' +
+          '<div class="amb-rm-mini-info">' +
+            '<div class="amb-rm-head">' +
+              '<div class="amb-room-name">' + escapeHtml(rm.name) + '</div>' +
+              '<span class="amb-rm-badge ' + tCls + '">' + tBand + '</span>' +
+            '</div>' +
+            humHtml +
+          '</div>' +
+        '</div>';
+    }
+
+    return (
+      '<div class="ambient-panel amb-weather-rooms-panel">' +
+        '<div class="amb-sub-title" style="margin:0 0 10px 0;">Indoor Room Climates</div>' +
+        '<div class="amb-room-grid is-weather-mini">' + cardsHtml + '</div>' +
+      '</div>'
+    );
+  }
+
   function buildAmbientHomeSlideHtml(now, fullDateStr) {
     var allLights = getLightEntities();
-    var lOn = 0;
-    for (var li = 0; li < allLights.length; li++) { if (allLights[li].state === 'on') { lOn++; } }
+    var onLightNames = [];
+    for (var li = 0; li < allLights.length; li++) {
+      if (allLights[li].state === 'on') { onLightNames.push(getFriendlyName(allLights[li])); }
+    }
 
     var allFans = getFanEntities();
-    var fOn = 0;
-    for (var fi = 0; fi < allFans.length; fi++) { if (allFans[fi].state === 'on') { fOn++; } }
+    var onFanNames = [];
+    for (var fi = 0; fi < allFans.length; fi++) {
+      if (allFans[fi].state === 'on') { onFanNames.push(getFriendlyName(allFans[fi])); }
+    }
 
     var allClimates = getClimateEntities();
-    var hvacOn = 0;
+    var onHvacNames = [];
     for (var ci = 0; ci < allClimates.length; ci++) {
-      var st = allClimates[ci].state;
-      if (st && st !== 'off' && st !== 'unavailable' && st !== 'unknown') { hvacOn++; }
+      var cst = allClimates[ci];
+      if (cst.state && cst.state !== 'off' && cst.state !== 'unavailable' && cst.state !== 'unknown') {
+        onHvacNames.push(getFriendlyName(cst) + ' (' + cst.state + ')');
+      }
     }
 
     var allCovers = getCoverEntities();
     var allLocks = getLockEntities();
     var allSensors = getDoorWindowSensors();
-    var openCount = 0;
-    for (var cv = 0; cv < allCovers.length; cv++) { if (allCovers[cv].state === 'open' || allCovers[cv].state === 'opening') { openCount++; } }
-    for (var lk = 0; lk < allLocks.length; lk++) { if (allLocks[lk].state === 'unlocked') { openCount++; } }
-    for (var ds = 0; ds < allSensors.length; ds++) { if (allSensors[ds].state === 'on') { openCount++; } }
+    var openNames = [];
+    for (var cv = 0; cv < allCovers.length; cv++) { if (allCovers[cv].state === 'open' || allCovers[cv].state === 'opening') { openNames.push(getFriendlyName(allCovers[cv])); } }
+    for (var lk = 0; lk < allLocks.length; lk++) { if (allLocks[lk].state === 'unlocked') { openNames.push(getFriendlyName(allLocks[lk])); } }
+    for (var ds = 0; ds < allSensors.length; ds++) { if (allSensors[ds].state === 'on') { openNames.push(getFriendlyName(allSensors[ds])); } }
 
-    var rooms = getRoomClimateSummaries();
-    var roomCardsHtml = '';
-    var maxRooms = Math.min(8, rooms.length);
-    for (var r = 0; r < maxRooms; r++) {
-      var rm = rooms[r];
-      roomCardsHtml +=
-        '<div class="amb-room-chip">' +
-          '<div class="amb-room-name">' + escapeHtml(rm.name) + '</div>' +
-          '<div class="amb-room-vals">' +
-            '<span class="amb-room-temp">' + (rm.temp !== null ? (Math.round(rm.temp) + '\u00B0') : '--') + '</span>' +
-            (rm.hum !== null ? '<span class="amb-room-hum">' + Math.round(rm.hum) + '%</span>' : '') +
-          '</div>' +
-        '</div>';
+    // Active Lights/Fans/HVAC pills
+    var activeChips = '';
+    for (var al = 0; al < onLightNames.length && al < 8; al++) {
+      activeChips += '<div class="amb-act-pill light"><i class="mdi mdi-lightbulb-on"></i>' + escapeHtml(onLightNames[al]) + '</div>';
     }
-    if (!roomCardsHtml) {
-      roomCardsHtml = '<div style="color:#64748b;font-size:18px;padding:24px 0;">All rooms nominal</div>';
+    for (var af = 0; af < onFanNames.length && af < 4; af++) {
+      activeChips += '<div class="amb-act-pill fan"><i class="mdi mdi-fan"></i>' + escapeHtml(onFanNames[af]) + '</div>';
+    }
+    for (var ah = 0; ah < onHvacNames.length && ah < 4; ah++) {
+      activeChips += '<div class="amb-act-pill hvac"><i class="mdi mdi-thermostat"></i>' + escapeHtml(onHvacNames[ah]) + '</div>';
+    }
+    if (!activeChips) {
+      activeChips = '<div class="amb-act-empty"><i class="mdi mdi-check-circle-outline"></i>All lights, fans, and thermostats are off</div>';
+    }
+
+    // Open Doors / Windows / Security pills
+    var secChips = '';
+    for (var op = 0; op < openNames.length && op < 10; op++) {
+      secChips += '<div class="amb-act-pill open"><i class="mdi mdi-door-open"></i>' + escapeHtml(openNames[op]) + '</div>';
+    }
+    if (!secChips) {
+      secChips = '<div class="amb-act-empty ok"><i class="mdi mdi-shield-check"></i>All doors, windows, and locks are closed &amp; secured</div>';
+    }
+
+    // Residents presence & phone battery cards
+    var pplCards = '';
+    if (client && client.states) {
+      for (var pid in client.states) {
+        if (!client.states.hasOwnProperty(pid) || getDomain(pid) !== 'person') { continue; }
+        var pst = client.states[pid];
+        if (!pst || pst.state === 'unavailable' || pst.state === 'unknown') { continue; }
+        var isHome = pst.state === 'home';
+        var pName = getFriendlyName(pst);
+        var pLoc = isHome ? 'At Home' : (pst.state === 'not_home' ? 'Away' : pst.state);
+        var batTxt = '';
+        var srcTracker = pst.attributes && pst.attributes.source;
+        if (srcTracker) {
+          var baseKey = srcTracker.replace(/^device_tracker\./, '');
+          var batSt = client.states['sensor.' + baseKey + '_battery_level'];
+          if (batSt && batSt.state && !isNaN(parseFloat(batSt.state))) {
+            batTxt = Math.round(parseFloat(batSt.state)) + '%';
+          }
+        }
+        pplCards +=
+          '<div class="amb-ppl-card' + (isHome ? ' is-home' : '') + '">' +
+            '<div class="amb-ppl-avatar">' + escapeHtml(pName.charAt(0).toUpperCase()) + '</div>' +
+            '<div class="amb-ppl-info">' +
+              '<div class="amb-ppl-name">' + escapeHtml(pName) + '</div>' +
+              '<div class="amb-ppl-loc">' + escapeHtml(pLoc) + '</div>' +
+            '</div>' +
+            (batTxt ? '<div class="amb-ppl-bat"><i class="mdi mdi-battery-70"></i>' + escapeHtml(batTxt) + '</div>' : '') +
+            '<div class="amb-ppl-status">' + (isHome ? 'HOME' : 'AWAY') + '</div>' +
+          '</div>';
+      }
     }
 
     return (
       '<div class="ambient-split-2 amb-home-split">' +
         '<div class="ambient-panel amb-home-left">' +
-          '<div class="amb-sub-title" style="margin-top:0;">Home Status</div>' +
-          '<div class="amb-stat-row" style="margin-bottom:22px;">' +
-            '<div class="amb-stat-chip' + (lOn > 0 ? ' solar' : '') + '"><span>Lights On</span><strong>' + lOn + ' / ' + allLights.length + '</strong></div>' +
-            '<div class="amb-stat-chip"><span>Fans On</span><strong>' + fOn + '</strong></div>' +
-            '<div class="amb-stat-chip"><span>HVAC Active</span><strong>' + hvacOn + '</strong></div>' +
-            '<div class="amb-stat-chip' + (openCount > 0 ? ' alert' : ' bat') + '"><span>Security</span><strong>' + (openCount > 0 ? (openCount + ' Open') : 'All Closed') + '</strong></div>' +
+          '<div>' +
+            '<div class="amb-sub-title" style="margin-top:0;">Home Status</div>' +
+            '<div class="amb-stat-row" style="margin-bottom:20px;">' +
+              '<div class="amb-stat-chip' + (onLightNames.length > 0 ? ' solar' : '') + '"><span>Lights On</span><strong>' + onLightNames.length + ' / ' + allLights.length + '</strong></div>' +
+              '<div class="amb-stat-chip"><span>Fans On</span><strong>' + onFanNames.length + '</strong></div>' +
+              '<div class="amb-stat-chip"><span>HVAC Active</span><strong>' + onHvacNames.length + '</strong></div>' +
+              '<div class="amb-stat-chip' + (openNames.length > 0 ? ' alert' : ' bat') + '"><span>Security</span><strong>' + (openNames.length > 0 ? (openNames.length + ' Open') : 'All Closed') + '</strong></div>' +
+            '</div>' +
           '</div>' +
-          '<div class="amb-sub-title">Room Climates</div>' +
-          '<div class="amb-room-grid">' + roomCardsHtml + '</div>' +
+          '<div class="amb-pulse-section">' +
+            '<div class="amb-sub-title" style="margin:0 0 10px 0;">Active Right Now</div>' +
+            '<div class="amb-act-wrap">' + activeChips + '</div>' +
+          '</div>' +
+          '<div class="amb-pulse-section">' +
+            '<div class="amb-sub-title" style="margin:0 0 10px 0;">Doors, Windows &amp; Locks</div>' +
+            '<div class="amb-act-wrap">' + secChips + '</div>' +
+          '</div>' +
+          (pplCards ? '<div class="amb-pulse-section"><div class="amb-sub-title" style="margin:0 0 10px 0;">Residents</div><div class="amb-ppl-row">' + pplCards + '</div></div>' : '') +
         '</div>' +
         '<div class="ambient-panel amb-cal-wrap">' +
           buildCockpitCalendarHtml(now, fullDateStr) +

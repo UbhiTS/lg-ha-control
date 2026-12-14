@@ -6915,81 +6915,124 @@ button, input {
   font-size: 16px;
 }
 
-.amb-twin-gauges {
-  display: -webkit-flex;
-  display: flex;
-  margin: 0 -9px 18px -9px;
+.amb-gauge-box {
+  margin-bottom: 18px;
 }
 
-.amb-twin-gauge-card {
-  -webkit-flex: 1;
-  flex: 1;
-  min-width: 0;
-  margin: 0 9px;
-  padding: 16px 22px 14px 22px;
-  border-radius: 24px;
+.amb-net-hero {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  padding: 20px 26px;
+  border-radius: 26px;
   background: -webkit-linear-gradient(155deg, rgba(18, 27, 48, 0.82) 0%, rgba(9, 14, 27, 0.94) 100%);
   background: linear-gradient(155deg, rgba(18, 27, 48, 0.82) 0%, rgba(9, 14, 27, 0.94) 100%);
   border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.amb-net-hero-left {
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
+  padding-right: 16px;
+}
+
+.amb-net-hero-head {
   display: -webkit-flex;
   display: flex;
-  -webkit-flex-direction: column;
-  flex-direction: column;
-  -webkit-justify-content: space-between;
-  justify-content: space-between;
+  -webkit-align-items: center;
+  align-items: center;
 }
 
-.amb-tg-title {
+.amb-net-hero-kicker {
+  font-size: 15px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+  color: #94a3b8;
+  margin-right: 12px;
+}
+
+.amb-net-hero-head .cockpit-kpi-badge {
+  margin-top: 0;
+  padding: 3px 12px;
+  font-size: 13px;
+}
+
+.amb-net-hero-val {
+  font-size: 52px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.08;
+  margin: 10px 0 14px 0;
+  letter-spacing: -0.5px;
+}
+
+.amb-net-hero-val.is-export { color: #4ade80; }
+.amb-net-hero-val.is-import { color: #fda4af; }
+
+.amb-net-hero-splits {
+  display: -webkit-flex;
+  display: flex;
+  margin: 0 -5px;
+}
+
+.amb-net-chip {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 0 5px;
+  padding: 9px 11px;
+  border-radius: 14px;
+  background-color: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.amb-net-chip.sp {
+  background-color: rgba(34, 197, 94, 0.12);
+  border-color: rgba(74, 222, 128, 0.30);
+}
+
+.amb-net-chip .mdi {
+  font-size: 17px;
+  margin-right: 5px;
+}
+
+.amb-net-chip.sp .mdi  { color: #4ade80; }
+.amb-net-chip.exp .mdi { color: #4ade80; }
+.amb-net-chip.imp .mdi { color: #38bdf8; }
+
+.amb-net-chip span {
+  font-size: 12px;
+  color: #94a3b8;
+  margin-right: 6px;
+}
+
+.amb-net-chip strong {
   font-size: 16px;
   font-weight: 700;
-  color: #cbd5e1;
-  letter-spacing: 0.3px;
+  color: #f8fafc;
+  margin-left: auto;
 }
 
-.amb-tg-dial {
-  width: 100%;
-  height: 152px;
-  margin: 4px 0;
+.amb-net-chip.sp strong { color: #86efac; }
+
+.amb-net-hero-dial {
+  -webkit-flex: 0 0 330px;
+  flex: 0 0 330px;
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: center;
   align-items: center;
   -webkit-justify-content: center;
   justify-content: center;
-}
-
-.amb-tg-dial svg {
-  height: 150px !important;
-}
-
-.amb-tg-foot {
-  display: -webkit-flex;
-  display: flex;
-  -webkit-align-items: baseline;
-  align-items: baseline;
-  -webkit-justify-content: space-between;
-  justify-content: space-between;
-  padding-top: 2px;
-}
-
-.amb-tg-val {
-  font-size: 30px;
-  font-weight: 700;
-  color: #ffffff;
-  white-space: nowrap;
-}
-
-.amb-tg-val.is-export { color: #4ade80; }
-.amb-tg-val.is-import { color: #fda4af; }
-
-.amb-tg-sub {
-  font-size: 14px;
-  font-weight: 600;
-  color: #94a3b8;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-left: 10px;
 }
 
 /* Ambient Weather Slide */
@@ -7149,20 +7192,34 @@ button, input {
   flex: 0 0 auto;
   -webkit-flex-direction: row;
   flex-direction: row;
-  padding: 16px 20px;
+  -webkit-align-items: stretch;
+  align-items: stretch;
+  padding: 14px 16px;
 }
 
 .amb-astro-half {
   -webkit-flex: 1;
   flex: 1;
   min-width: 0;
-  margin: 0 8px;
+  margin: 0 7px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
 }
 
 .amb-astro-half .weather-sun-top-card,
 .amb-astro-half .weather-moon-card {
   margin: 0;
-  height: 100%;
+  -webkit-flex: 1;
+  flex: 1;
+  height: auto;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
 }
 
 .amb-daily-list {
@@ -7182,54 +7239,399 @@ button, input {
 }
 
 /* Ambient Home & Calendar Slide */
+.amb-home-left {
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
 .amb-room-grid {
   display: -webkit-flex;
   display: flex;
   -webkit-flex-wrap: wrap;
   flex-wrap: wrap;
-  margin: 0 -7px;
+  -webkit-flex: 1;
+  flex: 1;
+  margin: -7px;
+  -webkit-align-content: stretch;
+  align-content: stretch;
 }
 
-.amb-room-chip {
-  width: 23.2%;
-  margin: 7px 0.9%;
-  padding: 18px 18px;
-  border-radius: 18px;
-  background-color: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+.amb-room-card {
+  width: 31.6%;
+  margin: 7px 0.85%;
+  padding: 16px 18px 14px 18px;
+  border-radius: 20px;
+  background: -webkit-linear-gradient(160deg, rgba(255, 255, 255, 0.055) 0%, rgba(15, 23, 42, 0.45) 100%);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.055) 0%, rgba(15, 23, 42, 0.45) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.amb-rm-head {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  margin-bottom: 6px;
 }
 
 .amb-room-name {
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 700;
+  color: #e2e8f0;
+  text-transform: capitalize;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-right: 8px;
+}
+
+.amb-rm-badge {
+  padding: 2px 9px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.amb-rm-badge.cool { background-color: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.34); }
+.amb-rm-badge.opt  { background-color: rgba(34, 197, 94, 0.16); color: #86efac; border: 1px solid rgba(74, 222, 128, 0.34); }
+.amb-rm-badge.warm { background-color: rgba(245, 158, 11, 0.16); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.34); }
+.amb-rm-badge.hot  { background-color: rgba(251, 113, 133, 0.16); color: #fda4af; border: 1px solid rgba(251, 113, 133, 0.38); }
+
+.amb-rm-body {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-flex: 1;
+  flex: 1;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.amb-rm-ring {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  margin: 2px 0;
+}
+
+.amb-rm-hum-wrap {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.amb-rm-hum-head {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
   color: #cbd5e1;
+  margin-bottom: 5px;
+}
+
+.amb-rm-hum-head .mdi {
+  font-size: 15px;
+  margin-right: 3px;
+}
+
+.amb-rm-hum-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.amb-rm-hum-track {
+  position: relative;
+  width: 100%;
+  height: 7px;
+  border-radius: 4px;
+  background-color: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.amb-rm-hum-ideal {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 35%;
+  width: 20%;
+  background-color: rgba(56, 189, 248, 0.16);
+}
+
+.amb-rm-hum-fill {
+  position: relative;
+  height: 100%;
+  border-radius: 4px;
+}
+
+.amb-climate-summary {
+  display: -webkit-flex;
+  display: flex;
+  margin: 16px -6px 0 -6px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.amb-cs-item {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 0 6px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background-color: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.amb-cs-item span {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: #64748b;
+}
+
+.amb-cs-item strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-top: 3px;
   text-transform: capitalize;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.amb-room-vals {
-  display: -webkit-flex;
-  display: flex;
-  -webkit-align-items: baseline;
-  align-items: baseline;
-  -webkit-justify-content: space-between;
-  justify-content: space-between;
-  margin-top: 8px;
+.amb-cs-item.cool strong { color: #7dd3fc; }
+.amb-cs-item.warm strong { color: #fde68a; }
+.amb-outlook-compact {
+  padding: 16px 24px;
+  -webkit-flex: 0 0 auto;
+  flex: 0 0 auto;
 }
 
-.amb-room-temp {
-  font-size: 32px;
+.amb-outlook-compact .amb-d-row {
+  padding: 5px 0;
+  font-size: 16px;
+}
+
+.amb-weather-rooms-panel {
+  -webkit-flex: 1;
+  flex: 1;
+  padding: 16px 22px;
+}
+
+.amb-room-grid.is-weather-mini {
+  margin: -5px;
+}
+
+.amb-room-card.is-weather-mini {
+  width: 48.2%;
+  margin: 5px 0.9%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  -webkit-flex-direction: row;
+  flex-direction: row;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.amb-rm-mini-info {
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
+  margin-left: 12px;
+}
+
+.amb-room-card.is-weather-mini .amb-rm-head {
+  margin-bottom: 6px;
+}
+
+.amb-room-card.is-weather-mini .amb-room-name {
+  font-size: 15px;
+}
+
+/* Ambient Home Pulse & Activity (Slide 3) */
+.amb-pulse-section {
+  padding: 16px 18px;
+  border-radius: 18px;
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  margin-bottom: 14px;
+}
+
+.amb-pulse-section:last-child {
+  margin-bottom: 0;
+}
+
+.amb-act-wrap {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-flex-wrap: wrap;
+  flex-wrap: wrap;
+  margin: -4px;
+}
+
+.amb-act-pill {
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 7px 14px;
+  margin: 4px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: #e2e8f0;
+}
+
+.amb-act-pill .mdi {
+  font-size: 18px;
+  margin-right: 7px;
+}
+
+.amb-act-pill.light { background-color: rgba(250, 204, 21, 0.14); border-color: rgba(250, 204, 21, 0.36); color: #fef08a; }
+.amb-act-pill.fan   { background-color: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.36); color: #bae6fd; }
+.amb-act-pill.hvac  { background-color: rgba(251, 146, 60, 0.16); border-color: rgba(251, 146, 60, 0.38); color: #fed7aa; }
+.amb-act-pill.open  { background-color: rgba(244, 63, 94, 0.16); border-color: rgba(251, 113, 133, 0.38); color: #fecdd3; }
+
+.amb-act-empty {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  font-size: 16px;
+  color: #94a3b8;
+  padding: 6px 4px;
+}
+
+.amb-act-empty .mdi {
+  font-size: 20px;
+  margin-right: 8px;
+  color: #64748b;
+}
+
+.amb-act-empty.ok,
+.amb-act-empty.ok .mdi {
+  color: #86efac;
+}
+
+.amb-ppl-row {
+  display: -webkit-flex;
+  display: flex;
+  margin: 0 -6px;
+}
+
+.amb-ppl-card {
+  -webkit-flex: 1;
+  flex: 1;
+  margin: 0 6px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+.amb-ppl-card.is-home {
+  background-color: rgba(34, 197, 94, 0.10);
+  border-color: rgba(74, 222, 128, 0.30);
+}
+
+.amb-ppl-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background-color: rgba(56, 189, 248, 0.20);
+  color: #7dd3fc;
+  font-size: 19px;
+  font-weight: 700;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  margin-right: 12px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.amb-ppl-card.is-home .amb-ppl-avatar {
+  background-color: rgba(34, 197, 94, 0.24);
+  color: #86efac;
+}
+
+.amb-ppl-info {
+  -webkit-flex: 1;
+  flex: 1;
+  min-width: 0;
+}
+
+.amb-ppl-name {
+  font-size: 18px;
   font-weight: 700;
   color: #ffffff;
 }
 
-.amb-room-hum {
-  font-size: 16px;
-  font-weight: 600;
-  color: #38bdf8;
+.amb-ppl-loc {
+  font-size: 14px;
+  color: #94a3b8;
+  margin-top: 2px;
 }
+
+.amb-ppl-bat {
+  font-size: 14px;
+  font-weight: 600;
+  color: #cbd5e1;
+  margin-right: 10px;
+}
+
+.amb-ppl-status {
+  padding: 4px 10px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  background-color: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.amb-ppl-card.is-home .amb-ppl-status {
+  background-color: rgba(34, 197, 94, 0.24);
+  color: #86efac;
+}
+
+.amb-cs-item.hum strong { color: #38bdf8; }
 
 .amb-cal-wrap {
   -webkit-flex: 0 0 640px;
