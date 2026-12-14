@@ -4200,14 +4200,16 @@
     return null;
   }
 
-  function buildWeatherHourlyChartSvg(items, tempUnit) {
+  function buildWeatherHourlyChartSvg(items, tempUnit, opts) {
     if (!items || items.length < 2) { return ''; }
-    var w = 1280;
-    var h = 84;
-    var padL = 44;
-    var padR = 46;
-    var padTop = 22;
-    var padBot = 19;
+    opts = opts || {};
+    var isAmb = !!opts.ambient;
+    var w = opts.width || (isAmb ? 780 : 1280);
+    var h = opts.height || (isAmb ? 235 : 84);
+    var padL = isAmb ? 44 : 44;
+    var padR = isAmb ? 50 : 46;
+    var padTop = isAmb ? 34 : 22;
+    var padBot = isAmb ? 28 : 19;
     var plotW = w - padL - padR;
     var plotH = h - padTop - padBot;
 
@@ -4228,7 +4230,7 @@
     var barsHtml = '';
     var labelsHtml = '';
     var labelStep = items.length <= 12 ? 2 : (items.length <= 24 ? 3 : 6);
-    var barW = Math.max(10, Math.min(34, stepX * 0.48));
+    var barW = Math.max(10, Math.min(isAmb ? 38 : 34, stepX * 0.48));
     var baseLineY = h - padBot;
 
     for (var k = 0; k < items.length; k++) {
@@ -4239,61 +4241,68 @@
 
       var rainPct = items[k].precipitation_probability ? Math.min(100, Math.max(0, Math.round(items[k].precipitation_probability))) : 0;
       if (rainPct > 0) {
-        var bh = Math.max(6, (rainPct / 100) * plotH);
+        var bh = Math.max(8, (rainPct / 100) * plotH);
         var by = baseLineY - bh;
-        barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="url(#wRainBarGrad)" stroke="rgba(125,211,252,0.65)" stroke-width="1"/>';
-        if (rainPct >= 15 && bh >= 13 && (items.length <= 14 || k % 2 === 0)) {
-          barsHtml += '<text x="' + x.toFixed(1) + '" y="' + (baseLineY - 3).toFixed(1) + '" text-anchor="middle" fill="#e0f2fe" font-size="9.5" font-weight="700">' + rainPct + '%</text>';
+        barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="4" fill="url(#wRainBarGrad)" stroke="rgba(125,211,252,0.65)" stroke-width="1"/>';
+        if (rainPct >= 15 && bh >= 16 && (items.length <= 14 || k % 2 === 0)) {
+          barsHtml += '<text x="' + x.toFixed(1) + '" y="' + (baseLineY - 4).toFixed(1) + '" text-anchor="middle" fill="#e0f2fe" font-size="' + (isAmb ? '11.5' : '9.5') + '" font-weight="700">' + rainPct + '%</text>';
         }
       } else {
-        // Subtle 3px baseline bar marker so the hourly rain-bar track is clear even at 0%
         barsHtml += '<rect x="' + (x - barW / 2).toFixed(1) + '" y="' + (baseLineY - 3).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="3" rx="1.5" fill="rgba(56,189,248,0.22)"/>';
       }
 
       if (k === 0 || k === items.length - 1 || (k % labelStep === 0 && (items.length - 1 - k) >= Math.ceil(labelStep / 2))) {
         labelsHtml +=
-          '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.8" fill="#0b1120" stroke="#fde047" stroke-width="2.2"/>' +
-          '<text x="' + x.toFixed(1) + '" y="' + (y - 8).toFixed(1) + '" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">' + Math.round(tv) + '\u00B0</text>' +
-          '<text x="' + x.toFixed(1) + '" y="' + (h - 5) + '" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="600">' + escapeHtml(formatHourLabel(items[k].datetime)) + '</text>';
+          '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (isAmb ? '5' : '3.8') + '" fill="#0b1120" stroke="#fde047" stroke-width="' + (isAmb ? '2.6' : '2.2') + '"/>' +
+          '<text x="' + x.toFixed(1) + '" y="' + (y - (isAmb ? 12 : 8)).toFixed(1) + '" text-anchor="middle" fill="#f8fafc" font-size="' + (isAmb ? '14.5' : '11.5') + '" font-weight="700">' + Math.round(tv) + '\u00B0</text>' +
+          '<text x="' + x.toFixed(1) + '" y="' + (h - (isAmb ? 6 : 5)) + '" text-anchor="middle" fill="#94a3b8" font-size="' + (isAmb ? '13' : '10.5') + '" font-weight="600">' + escapeHtml(formatHourLabel(items[k].datetime)) + '</text>';
       }
     }
 
     var linePath = 'M ' + pts.join(' L ');
+    var areaPath = '';
+    if (isAmb) {
+      var firstX = padL.toFixed(1);
+      var lastX = (padL + (items.length - 1) * stepX).toFixed(1);
+      areaPath = '<path d="' + linePath + ' L ' + lastX + ' ' + baseLineY + ' L ' + firstX + ' ' + baseLineY + ' Z" fill="url(#wTempAreaAmb)"/>';
+    }
     var midY = (padTop + baseLineY) / 2;
+    var axisFs = isAmb ? '12.5' : '10';
+    var legFs = isAmb ? '12.5' : '10.5';
 
     return (
       '<div class="weather-chart-wrap">' +
-        '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="82">' +
+        '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="' + (isAmb ? h : 82) + '">' +
           '<defs>' +
             '<linearGradient id="wTempLine" x1="0" y1="0" x2="1" y2="0">' +
               '<stop offset="0%" stop-color="#fde047"/>' +
               '<stop offset="55%" stop-color="#86efac"/>' +
               '<stop offset="100%" stop-color="#fbbf24"/>' +
             '</linearGradient>' +
+            '<linearGradient id="wTempAreaAmb" x1="0" y1="0" x2="0" y2="1">' +
+              '<stop offset="0%" stop-color="#fde047" stop-opacity="0.20"/>' +
+              '<stop offset="100%" stop-color="#fde047" stop-opacity="0.01"/>' +
+            '</linearGradient>' +
             '<linearGradient id="wRainBarGrad" x1="0" y1="0" x2="0" y2="1">' +
               '<stop offset="0%" stop-color="#38bdf8" stop-opacity="0.72"/>' +
               '<stop offset="100%" stop-color="#0284c7" stop-opacity="0.22"/>' +
             '</linearGradient>' +
           '</defs>' +
-          // Horizontal gridlines (0%, 50%, 100%)
-          '<line x1="' + padL + '" y1="' + padTop + '" x2="' + (w - padR) + '" y2="' + padTop + '" stroke="rgba(255,255,255,0.05)" stroke-width="1" stroke-dasharray="3 4"/>' +
-          '<line x1="' + padL + '" y1="' + midY.toFixed(1) + '" x2="' + (w - padR) + '" y2="' + midY.toFixed(1) + '" stroke="rgba(255,255,255,0.05)" stroke-width="1" stroke-dasharray="3 4"/>' +
-          '<line x1="' + padL + '" y1="' + baseLineY + '" x2="' + (w - padR) + '" y2="' + baseLineY + '" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>' +
-          // Left Y-axis (Temp) & Right Y-axis (Rain %)
-          '<text x="' + (padL - 8) + '" y="' + (padTop + 4) + '" text-anchor="end" fill="#fde68a" font-size="10" font-weight="600">' + Math.round(maxT) + '\u00B0</text>' +
-          '<text x="' + (padL - 8) + '" y="' + (baseLineY + 2) + '" text-anchor="end" fill="#94a3b8" font-size="10" font-weight="600">' + Math.round(minT) + '\u00B0</text>' +
-          '<text x="' + (w - padR + 8) + '" y="' + (padTop + 4) + '" text-anchor="start" fill="#7dd3fc" font-size="10" font-weight="600">100%</text>' +
-          '<text x="' + (w - padR + 8) + '" y="' + (midY + 3).toFixed(1) + '" text-anchor="start" fill="rgba(125,211,252,0.65)" font-size="9.5" font-weight="600">50%</text>' +
-          '<text x="' + (w - padR + 8) + '" y="' + (baseLineY + 2) + '" text-anchor="start" fill="#64748b" font-size="10" font-weight="600">0%</text>' +
-          // Top-right dual-series legend
-          '<line x1="' + (w - 208) + '" y1="9" x2="' + (w - 190) + '" y2="9" stroke="#fde047" stroke-width="3" stroke-linecap="round"/>' +
-          '<text x="' + (w - 185) + '" y="12.5" fill="#fde68a" font-size="10.5" font-weight="700">Temp</text>' +
-          '<rect x="' + (w - 134) + '" y="4" width="11" height="9" rx="2" fill="url(#wRainBarGrad)" stroke="rgba(125,211,252,0.7)" stroke-width="1"/>' +
-          '<text x="' + (w - 118) + '" y="12.5" fill="#7dd3fc" font-size="10.5" font-weight="700">Rain %</text>' +
-          // Series 1: Rain Chance Bars
+          '<line x1="' + padL + '" y1="' + padTop + '" x2="' + (w - padR) + '" y2="' + padTop + '" stroke="rgba(255,255,255,0.06)" stroke-width="1" stroke-dasharray="3 4"/>' +
+          '<line x1="' + padL + '" y1="' + midY.toFixed(1) + '" x2="' + (w - padR) + '" y2="' + midY.toFixed(1) + '" stroke="rgba(255,255,255,0.06)" stroke-width="1" stroke-dasharray="3 4"/>' +
+          '<line x1="' + padL + '" y1="' + baseLineY + '" x2="' + (w - padR) + '" y2="' + baseLineY + '" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>' +
+          '<text x="' + (padL - 9) + '" y="' + (padTop + 4) + '" text-anchor="end" fill="#fde68a" font-size="' + axisFs + '" font-weight="600">' + Math.round(maxT) + '\u00B0</text>' +
+          '<text x="' + (padL - 9) + '" y="' + (baseLineY + 2) + '" text-anchor="end" fill="#94a3b8" font-size="' + axisFs + '" font-weight="600">' + Math.round(minT) + '\u00B0</text>' +
+          '<text x="' + (w - padR + 8) + '" y="' + (padTop + 4) + '" text-anchor="start" fill="#7dd3fc" font-size="' + axisFs + '" font-weight="600">100%</text>' +
+          '<text x="' + (w - padR + 8) + '" y="' + (midY + 4).toFixed(1) + '" text-anchor="start" fill="rgba(125,211,252,0.65)" font-size="' + (isAmb ? '11.5' : '9.5') + '" font-weight="600">50%</text>' +
+          '<text x="' + (w - padR + 8) + '" y="' + (baseLineY + 2) + '" text-anchor="start" fill="#64748b" font-size="' + axisFs + '" font-weight="600">0%</text>' +
+          '<line x1="' + (w - 220) + '" y1="12" x2="' + (w - 200) + '" y2="12" stroke="#fde047" stroke-width="3.2" stroke-linecap="round"/>' +
+          '<text x="' + (w - 194) + '" y="16" fill="#fde68a" font-size="' + legFs + '" font-weight="700">Temp</text>' +
+          '<rect x="' + (w - 134) + '" y="6" width="12" height="10" rx="2" fill="url(#wRainBarGrad)" stroke="rgba(125,211,252,0.7)" stroke-width="1"/>' +
+          '<text x="' + (w - 117) + '" y="16" fill="#7dd3fc" font-size="' + legFs + '" font-weight="700">Rain %</text>' +
+          areaPath +
           barsHtml +
-          // Series 2: Pure Temperature Line (no area fill so bars stay crystal clear)
-          '<path d="' + linePath + '" fill="none" stroke="url(#wTempLine)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>' +
+          '<path d="' + linePath + '" fill="none" stroke="url(#wTempLine)" stroke-width="' + (isAmb ? '3.5' : '3') + '" stroke-linecap="round" stroke-linejoin="round"/>' +
           labelsHtml +
         '</svg>' +
       '</div>'
@@ -4369,7 +4378,7 @@
     );
   }
 
-  function buildMoonPhaseCardHtml(now) {
+  function buildMoonPhaseCardHtml(now, twinMode) {
     // Pure ES5 synodic lunar cycle calculation (J2000 reference New Moon: 2000-01-06 18:14 UTC)
     var SYNODIC = 29.53058867;
     var REF_NEW_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
@@ -4449,6 +4458,30 @@
         '<circle cx="40" cy="39" r="4.5" fill="rgba(15,23,42,0.10)"/>' +
         '<circle cx="38" cy="24" r="2.3" fill="rgba(15,23,42,0.12)"/>' +
       '</svg>';
+
+    if (twinMode) {
+      var shortFullDate = shortMonths[fullDate.getMonth()] + ' ' + fullDate.getDate();
+      return (
+        '<div class="weather-sun-top-card is-moon-twin">' +
+          '<div class="wsun-top-head">' +
+            '<div class="wsun-top-kicker is-moon"><i class="mdi mdi-moon-waning-crescent"></i>Moon Phase</div>' +
+            '<div class="wsun-status-pill is-moon">Full Moon \u00B7 ' + escapeHtml(fullCountdown) + '</div>' +
+          '</div>' +
+          '<div class="wmoon-twin-mid">' +
+            '<div class="wmoon-twin-disc">' + moonSvg + '</div>' +
+            '<div class="wmoon-twin-info">' +
+              '<div class="wmoon-twin-name">' + escapeHtml(phaseName) + '</div>' +
+              '<div class="wmoon-twin-day">Day ' + Math.max(1, Math.round(age)) + ' of 29 \u00B7 Lunar Cycle</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="weather-sun-times">' +
+            '<span>Lit <strong>' + illum + '%</strong></span>' +
+            '<span>Next Full <strong>' + escapeHtml(shortFullDate) + '</strong></span>' +
+            '<span>New Moon <strong>' + escapeHtml(newDateStr) + '</strong></span>' +
+          '</div>' +
+        '</div>'
+      );
+    }
 
     return (
       '<div class="weather-moon-card">' +
@@ -5029,7 +5062,7 @@
     pills.push('<div class="amb-stat-chip"><span>Next 24h Rain</span><strong>' + escapeHtml(rainOutlookStr) + '</strong></div>');
 
     var chartHtml = futureHoursAll.length >= 4
-      ? '<div class="amb-w-chart-box">' + buildWeatherHourlyChartSvg(futureHoursAll, tempUnit) + '</div>'
+      ? '<div class="amb-w-chart-box">' + buildWeatherHourlyChartSvg(futureHoursAll, tempUnit, { ambient: true, width: 780, height: 255 }) + '</div>'
       : '';
 
     var stripHours = futureHoursAll.slice(0, 7);
@@ -5119,7 +5152,7 @@
         '<div class="ambient-col-stack">' +
           '<div class="ambient-panel amb-astro-pair">' +
             '<div class="amb-astro-half">' + buildSunArcSvg(sunSt, now) + '</div>' +
-            '<div class="amb-astro-half">' + buildMoonPhaseCardHtml(now) + '</div>' +
+            '<div class="amb-astro-half">' + buildMoonPhaseCardHtml(now, true) + '</div>' +
           '</div>' +
           '<div class="ambient-panel amb-outlook-compact">' +
             '<div class="amb-sub-title" style="margin:0 0 6px 0;">' + dLim + '-Day Outlook</div>' +
