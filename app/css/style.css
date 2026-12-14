@@ -6850,8 +6850,43 @@ button, input {
 }
 
 .amb-flow-wrap svg {
-  max-width: 720px !important;
-  height: 440px !important;
+  max-width: 680px !important;
+  height: 390px !important;
+}
+
+.amb-vbars-wrap {
+  width: 100%;
+  height: 278px;
+  margin-top: 14px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: stretch;
+  align-items: stretch;
+}
+
+.amb-vbars-wrap .ce-bars-pane {
+  min-height: 0;
+  height: 100%;
+}
+
+.amb-vbars-wrap .ce-vbar-val {
+  font-size: 18px;
+  margin-bottom: 8px;
+}
+
+.amb-vbars-wrap .ce-vbar-track {
+  border-radius: 16px;
+  padding-top: 14px;
+}
+
+.amb-vbars-wrap .ce-vbar-icon {
+  font-size: 28px;
+}
+
+.amb-vbars-wrap .ce-vbar-lbl {
+  font-size: 16px;
 }
 
 .amb-gauge-box {

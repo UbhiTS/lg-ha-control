@@ -4933,14 +4933,6 @@
   }
 
   function buildAmbientEnergySlideHtml(now, eSnap) {
-    var liveMetrics =
-      '<div class="amb-stat-row" style="margin-top:14px;">' +
-        '<div class="amb-stat-chip solar"><span>Solar Now</span><strong>' + escapeHtml(formatPower(eSnap.solarKw)) + '</strong></div>' +
-        '<div class="amb-stat-chip"><span>House Load</span><strong>' + escapeHtml(formatPower(eSnap.houseKw)) + '</strong></div>' +
-        '<div class="amb-stat-chip bat"><span>Battery</span><strong>' + (eSnap.batSoc !== null ? (Math.round(eSnap.batSoc) + '%') : '--') + '</strong></div>' +
-        '<div class="amb-stat-chip"><span>Self-Powered</span><strong>' + (eSnap.selfPoweredPct !== null ? (eSnap.selfPoweredPct + '%') : '--') + '</strong></div>' +
-      '</div>';
-
     var rightBottomHtml = yearlyNetCurvesCache.length >= 2
       ? buildYearlyNetPanelHtml(now, true)
       : (energyHistoryCache.length > 0
@@ -4958,9 +4950,9 @@
     return (
       '<div class="ambient-split-2">' +
         '<div class="ambient-panel amb-energy-left">' +
-          '<div class="amb-sub-title" style="margin-top:0;">Today\u2019s Energy Distribution</div>' +
+          '<div class="amb-sub-title" style="margin-top:0;">Today\u2019s Energy Distribution &amp; Live Power</div>' +
           '<div class="amb-flow-wrap">' + buildEnergyFlowSvg(eSnap, 'today') + '</div>' +
-          liveMetrics +
+          '<div class="amb-vbars-wrap">' + buildVerticalPowerBarsHtml(eSnap) + '</div>' +
         '</div>' +
         '<div class="ambient-col-stack">' +
           '<div class="amb-gauge-box">' + buildNetGridGaugeCardHtml(eSnap) + '</div>' +
