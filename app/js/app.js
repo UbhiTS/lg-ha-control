@@ -2210,6 +2210,22 @@
     return palette[idx % palette.length];
   }
 
+  function computeYtdRank(curves) {
+    if (!curves || curves.length === 0) { return null; }
+    var cur = null;
+    for (var i = 0; i < curves.length; i++) {
+      if (curves[i].isCurrent) { cur = curves[i]; break; }
+    }
+    if (!cur) { return null; }
+    var better = 0;
+    for (var j = 0; j < curves.length; j++) {
+      if (!curves[j].isCurrent && curves[j].ytdNet > cur.ytdNet + 0.5) {
+        better++;
+      }
+    }
+    return { rank: better + 1, total: curves.length, cur: cur };
+  }
+
   function buildYearlyNetComparisonSvg(curves, now, opts) {
     opts = opts || {};
     if (!curves || curves.length === 0) { return ''; }
@@ -2218,8 +2234,8 @@
     var uid = opts.uid || 'yrNet';
 
     var padL = 62;
-    var padR = 112;
-    var padT = 18;
+    var padR = 114;
+    var padT = 20;
     var padB = 30;
     var plotW = W - padL - padR;
     var plotH = H - padT - padB;
@@ -2238,8 +2254,9 @@
     minV -= (minV < 0 ? rawSpan * 0.12 : rawSpan * 0.06);
     var span = Math.max(1, maxV - minV);
 
-    function mapX(mIdx) {
-      return padL + (mIdx / 11) * plotW;
+    // X-axis spans 0 (Jan 1) -> 12 (Dec 31) so every year starts at (0, 0) and Dec 14 sits at exact fractional day
+    function mapX(mVal) {
+      return padL + (mVal / 12) * plotW;
     }
     function mapY(val) {
       return padT + ((maxV - val) / span) * plotH;
@@ -2282,13 +2299,22 @@
     // Month vertical guides & X-axis labels
     var mNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     var curMonth = now.getMonth();
+    var daysInCurM = new Date(now.getFullYear(), curMonth + 1, 0).getDate();
+    var todayXVal = curMonth + (now.getDate() / daysInCurM);
+    var todayX = mapX(todayXVal);
+
     for (var m = 0; m < 12; m++) {
-      var mx = mapX(m);
-      var isCurM = (m === curMonth);
+      var mx = mapX(m + 0.5);
+      var mEdge = mapX(m + 1);
       gridHtml +=
-        '<line x1="' + mx.toFixed(1) + '" y1="' + padT + '" x2="' + mx.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="' + (isCurM ? 'rgba(56,189,248,0.28)' : 'rgba(148,163,184,0.06)') + '" stroke-width="' + (isCurM ? '1.4' : '1') + '"' + (isCurM ? ' stroke-dasharray="3 3"' : '') + '/>' +
-        '<text x="' + mx.toFixed(1) + '" y="' + (H - 7) + '" text-anchor="middle" fill="' + (isCurM ? '#7dd3fc' : '#94a3b8') + '" font-size="12" font-weight="' + (isCurM ? '800' : '600') + '">' + mNames[m] + '</text>';
+        '<line x1="' + mEdge.toFixed(1) + '" y1="' + padT + '" x2="' + mEdge.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="rgba(148,163,184,0.06)" stroke-width="1"/>' +
+        '<text x="' + mx.toFixed(1) + '" y="' + (H - 7) + '" text-anchor="middle" fill="' + (m === curMonth ? '#7dd3fc' : '#94a3b8') + '" font-size="12" font-weight="' + (m === curMonth ? '800' : '600') + '">' + mNames[m] + '</text>';
     }
+
+    // Vertical "As of Dec 14" today reference line
+    gridHtml +=
+      '<line x1="' + todayX.toFixed(1) + '" y1="' + padT + '" x2="' + todayX.toFixed(1) + '" y2="' + (padT + plotH) + '" stroke="rgba(56,189,248,0.45)" stroke-width="1.5" stroke-dasharray="3 3"/>' +
+      '<text x="' + Math.min(W - padR - 4, todayX).toFixed(1) + '" y="' + (padT - 5) + '" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="700">' + escapeHtml(formatShortMonthDay(now)) + '</text>';
 
     // Assign colors (past years first so current year draws cleanly ON TOP!)
     var drawOrder = [];
@@ -2298,7 +2324,6 @@
       var col = c.isCurrent ? getYearCurveColor(0, true) : getYearCurveColor(pastIdx++, false);
       drawOrder.push({ curve: c, color: col });
     }
-    // Reverse so oldest draws first and current year (index 0) draws last on top
     drawOrder.reverse();
 
     var linesHtml = '';
@@ -2314,7 +2339,7 @@
       var polyPts = '';
       var areaPath = '';
       for (var pi = 0; pi < pList.length; pi++) {
-        var px = mapX(pList[pi].month);
+        var px = mapX(pList[pi].x);
         var py = mapY(pList[pi].cumNet);
         polyPts += (pi === 0 ? '' : ' ') + px.toFixed(1) + ',' + py.toFixed(1);
         if (cv.isCurrent) {
@@ -2327,24 +2352,25 @@
       }
 
       var lastPt = pList[pList.length - 1];
-      var lx = mapX(lastPt.month);
+      var lx = mapX(lastPt.x);
       var ly = mapY(lastPt.cumNet);
+      var ytdY = mapY(cv.ytdNet);
 
       if (cv.isCurrent) {
         areaPath += ' L ' + lx.toFixed(1) + ' ' + yZero.toFixed(1) + ' Z';
         linesHtml += '<path d="' + areaPath + '" fill="url(#' + uid + 'CurFill)"/>';
         linesHtml += '<polyline points="' + polyPts + '" fill="none" stroke="' + col + '" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>';
-        // Dots along current year
-        for (var cd = 0; cd < pList.length - 1; cd++) {
-          linesHtml += '<circle cx="' + mapX(pList[cd].month).toFixed(1) + '" cy="' + mapY(pList[cd].cumNet).toFixed(1) + '" r="3.2" fill="' + col + '" stroke="#0b1222" stroke-width="1.2"/>';
+        for (var cd = 1; cd < pList.length - 1; cd++) {
+          linesHtml += '<circle cx="' + mapX(pList[cd].x).toFixed(1) + '" cy="' + mapY(pList[cd].cumNet).toFixed(1) + '" r="3" fill="' + col + '" stroke="#0b1222" stroke-width="1.2"/>';
         }
-        // Highlighted endpoint dot for current year
         linesHtml +=
-          '<circle cx="' + lx.toFixed(1) + '" cy="' + ly.toFixed(1) + '" r="10.5" fill="rgba(56,189,248,0.26)"/>' +
+          '<circle cx="' + lx.toFixed(1) + '" cy="' + ly.toFixed(1) + '" r="10.5" fill="rgba(56,189,248,0.28)"/>' +
           '<circle cx="' + lx.toFixed(1) + '" cy="' + ly.toFixed(1) + '" r="5.5" fill="' + col + '" stroke="#ffffff" stroke-width="2.2"/>';
       } else {
-        linesHtml += '<polyline points="' + polyPts + '" fill="none" stroke="' + col + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.82"/>';
-        linesHtml += '<circle cx="' + lx.toFixed(1) + '" cy="' + ly.toFixed(1) + '" r="3.6" fill="' + col + '" opacity="0.95"/>';
+        linesHtml += '<polyline points="' + polyPts + '" fill="none" stroke="' + col + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.80"/>';
+        // Subtle marker on the exact "As of Dec 14" date for each past year
+        linesHtml += '<circle cx="' + todayX.toFixed(1) + '" cy="' + ytdY.toFixed(1) + '" r="3.4" fill="' + col + '" stroke="#0b1222" stroke-width="1.2"/>';
+        linesHtml += '<circle cx="' + lx.toFixed(1) + '" cy="' + ly.toFixed(1) + '" r="3" fill="' + col + '" opacity="0.85"/>';
       }
 
       endLabels.push({
@@ -2408,14 +2434,12 @@
     var curves = yearlyNetCurvesCache || [];
     if (curves.length < 2) { return ''; }
 
-    var curCurve = null;
-    for (var i = 0; i < curves.length; i++) {
-      if (curves[i].isCurrent) { curCurve = curves[i]; break; }
-    }
-    var curNet = curCurve ? curCurve.finalNet : null;
+    var rk = computeYtdRank(curves);
+    var curNet = rk ? rk.cur.ytdNet : null;
+    var rankTxt = rk ? ('#' + rk.rank + ' of ' + rk.total + ' yrs') : (curves.length + ' Years');
     var badgeTxt = curNet !== null
-      ? (now.getFullYear() + ' YTD: ' + formatSignedKwhInt(curNet) + ' kWh')
-      : (curves.length + ' Years Compared');
+      ? (now.getFullYear() + ' YTD: ' + formatSignedKwhInt(curNet) + ' kWh \u00B7 ' + rankTxt)
+      : rankTxt;
 
     var legHtml = '<div class="eyoy-yr-legend">';
     var pastIdx = 0;
@@ -2425,11 +2449,11 @@
       legHtml +=
         '<div class="eyoy-legend-pill' + (cv.isCurrent ? ' is-current' : '') + '">' +
           '<span class="eyoy-leg-swatch" style="background-color:' + col + ';"></span>' +
-          '<span class="eyoy-leg-yr">' + cv.year + (cv.isCurrent ? ' YTD' : '') + '</span>' +
-          '<strong class="eyoy-leg-val ' + (cv.finalNet >= 0 ? 'is-export' : 'is-import') + '">' + escapeHtml(formatSignedKwhInt(cv.finalNet)) + ' kWh</strong>' +
+          '<span class="eyoy-leg-yr">' + cv.year + '</span>' +
+          '<strong class="eyoy-leg-val ' + (cv.ytdNet >= 0 ? 'is-export' : 'is-import') + '">' + escapeHtml(formatSignedKwhInt(cv.ytdNet)) + ' kWh</strong>' +
         '</div>';
     }
-    legHtml += '</div>';
+    legHtml += '<div class="eyoy-leg-note">Totals as of ' + escapeHtml(formatShortMonthDay(now)) + '</div></div>';
 
     return (
       '<div class="energy-panel energy-yearly-panel' + (compact ? ' is-compact' : '') + '">' +
@@ -2441,7 +2465,7 @@
         '<div class="eyoy-chart-box">' +
           buildYearlyNetComparisonSvg(curves, now, {
             width: compact ? 820 : 1380,
-            height: compact ? 255 : 290,
+            height: compact ? 250 : 290,
             uid: compact ? 'ambYrNet' : 'engYrNet'
           }) +
         '</div>' +
@@ -2450,75 +2474,40 @@
   }
 
   function buildHomePastYearsCardHtml(eSnap, now) {
-    var rows = energyHistoryCache || [];
-    if (rows.length === 0) { return ''; }
+    var curves = yearlyNetCurvesCache || [];
+    if (curves.length === 0) { return ''; }
 
-    var todayExp = eSnap.gridOutKwh || 0;
-    var todayImp = eSnap.gridInKwh || 0;
-    var hasTodayGrid = (eSnap.gridOutKwh !== null || eSnap.gridInKwh !== null);
-    var todayNet = todayExp - todayImp;
-
-    var maxAbs = Math.max(5, Math.abs(todayNet));
-    var sumPast = 0;
-    var bestPast = -999999;
-    for (var i = 0; i < rows.length; i++) {
-      var a = Math.abs(rows[i].net);
-      if (a > maxAbs) { maxAbs = a; }
-      sumPast += rows[i].net;
-      if (rows[i].net > bestPast) { bestPast = rows[i].net; }
-    }
-    var avgPast = sumPast / rows.length;
-    var deltaAvg = todayNet - avgPast;
-
-    var badgeTxt = rows.length + '-Yr History';
+    var rk = computeYtdRank(curves);
+    var badgeTxt = curves.length + '-Yr YTD';
     var badgeCls = '';
-    if (hasTodayGrid) {
-      if (todayNet > bestPast + 0.05) {
-        badgeTxt = 'Best in ' + (rows.length + 1) + ' yrs';
-        badgeCls = '';
-      } else {
-        badgeTxt = 'vs Avg ' + (deltaAvg >= 0 ? '+' : '') + deltaAvg.toFixed(1);
-        badgeCls = deltaAvg >= 0 ? '' : ' high';
-      }
+    if (rk) {
+      badgeTxt = rk.rank === 1 ? ('Best of ' + rk.total + ' yrs') : ('#' + rk.rank + ' of ' + rk.total + ' yrs');
+      badgeCls = rk.cur.ytdNet >= 0 ? '' : ' high';
     }
 
-    var displayRows = [];
-    if (hasTodayGrid || eSnap.solarKwh !== null) {
-      displayRows.push({
-        year: now.getFullYear(),
-        isToday: true,
-        solar: eSnap.solarKwh || 0,
-        net: todayNet
-      });
-    }
-    var pastLimit = Math.min(5, rows.length);
-    for (var p = 0; p < pastLimit; p++) {
-      displayRows.push({
-        year: rows[p].year,
-        isToday: false,
-        solar: rows[p].solar,
-        net: rows[p].net
-      });
+    var maxAbs = 250;
+    var limit = Math.min(6, curves.length);
+    for (var i = 0; i < limit; i++) {
+      if (Math.abs(curves[i].ytdNet) > maxAbs) { maxAbs = Math.abs(curves[i].ytdNet); }
     }
 
     var listHtml = '<div class="ckpi-yoy-list">';
-    for (var r = 0; r < displayRows.length; r++) {
-      var row = displayRows[r];
-      var isExp = row.net > 0.05;
-      var isImp = row.net < -0.05;
-      var pct = Math.min(100, Math.max(6, Math.round((Math.abs(row.net) / maxAbs) * 100)));
-      var netStr = (isExp ? '+' : (isImp ? '-' : '')) + Math.abs(row.net).toFixed(1);
+    for (var r = 0; r < limit; r++) {
+      var row = curves[r];
+      var isExp = row.ytdNet > 0.5;
+      var isImp = row.ytdNet < -0.5;
+      var pct = Math.min(100, Math.max(6, Math.round((Math.abs(row.ytdNet) / maxAbs) * 100)));
+      var netStr = formatSignedKwhInt(row.ytdNet) + ' kWh';
       var cls = isExp ? 'is-export' : (isImp ? 'is-import' : '');
       listHtml +=
-        '<div class="ckpi-yoy-row' + (row.isToday ? ' is-today' : '') + '">' +
+        '<div class="ckpi-yoy-row' + (row.isCurrent ? ' is-today' : '') + '">' +
           '<span class="ckpi-yoy-yr">' + row.year + '</span>' +
           '<div class="ckpi-yoy-bar">' +
             '<div class="ckpi-yoy-half left">' + (isImp ? '<div class="ckpi-yoy-fill imp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
             '<div class="ckpi-yoy-zero"></div>' +
             '<div class="ckpi-yoy-half right">' + (isExp ? '<div class="ckpi-yoy-fill exp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
           '</div>' +
-          '<span class="ckpi-yoy-net ' + cls + '">' + escapeHtml(netStr) + '</span>' +
-          '<span class="ckpi-yoy-sol">' + (row.solar > 0.05 ? (row.solar.toFixed(0) + '\u2600') : '--') + '</span>' +
+          '<span class="ckpi-yoy-net-wide ' + cls + '">' + escapeHtml(netStr) + '</span>' +
         '</div>';
     }
     listHtml += '</div>';
@@ -2526,7 +2515,7 @@
     return (
       '<div class="cockpit-kpi-card is-yoy focusable" data-focus-id="ckpi-yoy" data-jump="energy">' +
         '<div class="ckpi-gauge-head">' +
-          '<div class="cockpit-kpi-label">' + escapeHtml(formatShortMonthDay(now)) + ' \u00B7 Past Years</div>' +
+          '<div class="cockpit-kpi-label">YTD Net \u00B7 ' + escapeHtml(formatShortMonthDay(now)) + '</div>' +
           '<div class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</div>' +
         '</div>' +
         listHtml +
@@ -2535,84 +2524,66 @@
   }
 
   function buildEnergyPastYearsSectionHtml(snap, now, compact) {
-    var rows = energyHistoryCache || [];
-    if (rows.length === 0) { return ''; }
+    var curves = yearlyNetCurvesCache || [];
+    if (curves.length === 0) { return ''; }
 
     var fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     var dateLbl = fullMonths[now.getMonth()] + ' ' + now.getDate();
 
-    var allRows = [];
-    if (snap.gridInKwh !== null || snap.gridOutKwh !== null || snap.solarKwh !== null) {
-      var tExp = snap.gridOutKwh || 0;
-      var tImp = snap.gridInKwh || 0;
-      allRows.push({
-        year: now.getFullYear(),
-        isToday: true,
-        solar: snap.solarKwh || 0,
-        gridOut: tExp,
-        gridIn: tImp,
-        net: tExp - tImp
-      });
-    }
-    for (var i = 0; i < rows.length; i++) {
-      allRows.push({
-        year: rows[i].year,
-        isToday: false,
-        solar: rows[i].solar,
-        gridOut: rows[i].gridOut,
-        gridIn: rows[i].gridIn,
-        net: rows[i].net
-      });
-    }
-
-    var maxAbs = 5;
+    var maxAbs = 250;
     var sumPast = 0;
-    for (var m = 0; m < allRows.length; m++) {
-      if (Math.abs(allRows[m].net) > maxAbs) { maxAbs = Math.abs(allRows[m].net); }
+    var pastCnt = 0;
+    for (var m = 0; m < curves.length; m++) {
+      if (Math.abs(curves[m].ytdNet) > maxAbs) { maxAbs = Math.abs(curves[m].ytdNet); }
+      if (!curves[m].isCurrent) {
+        sumPast += curves[m].ytdNet;
+        pastCnt++;
+      }
     }
-    for (var p = 0; p < rows.length; p++) { sumPast += rows[p].net; }
-    var avgPast = sumPast / rows.length;
+    var avgPast = pastCnt > 0 ? (sumPast / pastCnt) : 0;
 
     var rowsHtml = '';
-    for (var r = 0; r < allRows.length; r++) {
-      var item = allRows[r];
-      var isExp = item.net > 0.05;
-      var isImp = item.net < -0.05;
-      var pct = Math.min(100, Math.max(5, Math.round((Math.abs(item.net) / maxAbs) * 100)));
+    for (var r = 0; r < curves.length; r++) {
+      var item = curves[r];
+      var isExp = item.ytdNet > 0.5;
+      var isImp = item.ytdNet < -0.5;
+      var pct = Math.min(100, Math.max(5, Math.round((Math.abs(item.ytdNet) / maxAbs) * 100)));
       var netCls = isExp ? 'is-export' : (isImp ? 'is-import' : '');
-      var netStr = (isExp ? '+' : (isImp ? '-' : '')) + Math.abs(item.net).toFixed(1) + ' kWh';
+      var netStr = formatSignedKwhInt(item.ytdNet) + ' kWh';
+      var endStr = item.isCurrent ? 'In Progress' : (formatSignedKwhInt(item.finalNet) + ' kWh');
+      var endCls = item.isCurrent ? '' : (item.finalNet >= 0 ? 'is-export' : 'is-import');
       rowsHtml +=
-        '<div class="eyoy-row' + (item.isToday ? ' is-today' : '') + '">' +
+        '<div class="eyoy-row' + (item.isCurrent ? ' is-today' : '') + '">' +
           '<div class="eyoy-yr">' +
             '<span>' + item.year + '</span>' +
-            (item.isToday ? '<span class="eyoy-today-tag">TODAY</span>' : '') +
+            (item.isCurrent ? '<span class="eyoy-today-tag">YTD</span>' : '') +
           '</div>' +
-          '<div class="eyoy-metric solar"><i class="mdi mdi-white-balance-sunny"></i>' + item.solar.toFixed(1) + ' kWh</div>' +
-          (compact ? '' : ('<div class="eyoy-metric exp"><i class="mdi mdi-arrow-up"></i>' + item.gridOut.toFixed(1) + ' kWh</div>')) +
-          (compact ? '' : ('<div class="eyoy-metric imp"><i class="mdi mdi-arrow-down"></i>' + item.gridIn.toFixed(1) + ' kWh</div>')) +
+          '<div class="eyoy-metric exp"><i class="mdi mdi-arrow-up"></i>' + escapeHtml(formatSignedKwhInt(item.ytdExp).replace(/^\+/, '')) + ' kWh</div>' +
+          '<div class="eyoy-metric imp"><i class="mdi mdi-arrow-down"></i>' + escapeHtml(formatSignedKwhInt(item.ytdImp).replace(/^\+/, '')) + ' kWh</div>' +
           '<div class="eyoy-bar-wrap">' +
             '<div class="ckpi-yoy-half left">' + (isImp ? '<div class="ckpi-yoy-fill imp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
             '<div class="ckpi-yoy-zero"></div>' +
             '<div class="ckpi-yoy-half right">' + (isExp ? '<div class="ckpi-yoy-fill exp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
           '</div>' +
           '<div class="eyoy-net ' + netCls + '">' + escapeHtml(netStr) + '</div>' +
+          '<div class="eyoy-yearend ' + endCls + '">' + escapeHtml(endStr) + '</div>' +
         '</div>';
     }
 
-    var badgeText = rows.length + '-Yr Avg Net: ' + (avgPast >= 0 ? '+' : '') + avgPast.toFixed(1) + ' kWh';
+    var badgeText = pastCnt > 0 ? (pastCnt + '-Yr Avg as of ' + formatShortMonthDay(now) + ': ' + formatSignedKwhInt(avgPast) + ' kWh') : '';
     return (
       '<div class="energy-panel energy-yoy-panel' + (compact ? ' is-compact' : '') + '">' +
         '<div class="energy-panel-head">' +
-          '<div class="energy-panel-title"><i class="mdi mdi-history" style="color:#38bdf8;margin-right:8px;"></i>This Date in Past Years (' + escapeHtml(dateLbl) + ')</div>' +
-          '<div class="energy-panel-badge">' + escapeHtml(badgeText) + '</div>' +
+          '<div class="energy-panel-title"><i class="mdi mdi-history" style="color:#38bdf8;margin-right:8px;"></i>Net Grid Standing as of ' + escapeHtml(dateLbl) + ' (Jan 1 \u2013 ' + escapeHtml(formatShortMonthDay(now)) + ')</div>' +
+          (badgeText ? '<div class="energy-panel-badge">' + escapeHtml(badgeText) + '</div>' : '') +
         '</div>' +
-        '<div class="eyoy-head-row' + (compact ? ' is-compact' : '') + '">' +
+        '<div class="eyoy-head-row">' +
           '<div class="eyoy-yr">Year</div>' +
-          '<div class="eyoy-metric">Solar</div>' +
-          (compact ? '' : '<div class="eyoy-metric">Exported</div>') +
-          (compact ? '' : '<div class="eyoy-metric">Imported</div>') +
+          '<div class="eyoy-metric">YTD Export</div>' +
+          '<div class="eyoy-metric">YTD Import</div>' +
           '<div class="eyoy-bar-wrap eyoy-bar-legend"><span>\u2190 Net Import</span><span>Net Export \u2192</span></div>' +
-          '<div class="eyoy-net" style="color:#94a3b8;">Net Grid</div>' +
+          '<div class="eyoy-net" style="color:#94a3b8;">As of ' + escapeHtml(formatShortMonthDay(now)) + '</div>' +
+          '<div class="eyoy-yearend" style="color:#64748b;">Full Year</div>' +
         '</div>' +
         '<div class="eyoy-list">' + rowsHtml + '</div>' +
       '</div>'
@@ -3262,8 +3233,8 @@
           '<div class="cockpit-spark-wrap">' + buildSparklineSvg(batVals, '#10b981', 'spBat', true) + '</div>' +
         '</div>' +
 
-        // KPI 5: This Date in Past Years (when multi-year grid history exists) or Indoor Climate (24h)
-        (energyHistoryCache.length > 0
+        // KPI 5: YTD Net Grid as of Today across Past Years (or Indoor Climate fallback)
+        (yearlyNetCurvesCache.length > 0
           ? buildHomePastYearsCardHtml(eSnap, now)
           : ('<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-climate" data-jump="thermostats">' +
               '<div>' +
@@ -5955,37 +5926,124 @@
     }
 
     energyHistoryFetching = true;
-    var doneNotified = false;
-    function notifyBootReady() {
-      if (doneNotified) { return; }
-      doneNotified = true;
-      if (onDone) { onDone(); }
-    }
+    var mtdByYear = {};
+    var monthlyRaw = null;
+    var partsLeft = (typeof client.getYearlyMonthlyNetGrid === 'function') ? 2 : 1;
 
-    client.getEnergySameDayHistory(uniqueIds, 5, function (err, list) {
-      if (!err && list && list.length) {
-        var parsed = [];
-        for (var r = 0; r < list.length; r++) {
-          var s = sumFromStats(list[r].stats, cfg.solarStats);
-          var gi = sumFromStats(list[r].stats, cfg.gridInStats);
-          var go = sumFromStats(list[r].stats, cfg.gridOutStats);
-          if ((s + gi + go) > 0.05) {
-            parsed.push({
-              year: list[r].year,
-              solar: s,
-              gridIn: gi,
-              gridOut: go,
-              net: go - gi
+    var finalizeCombined = function () {
+      partsLeft--;
+      if (partsLeft > 0) { return; }
+      energyHistoryFetching = false;
+      energyHistoryFetchedAt = new Date().getTime();
+
+      if (monthlyRaw) {
+        var nowDt = new Date();
+        var curY = nowDt.getFullYear();
+        var curM = nowDt.getMonth();
+        var curD = nowDt.getDate();
+        var daysInCurM = new Date(curY, curM + 1, 0).getDate();
+        var todayFracX = curM + (curD / daysInCurM);
+        var byYear = {};
+
+        var accumMonthly = function (ids, field) {
+          for (var ii = 0; ii < ids.length; ii++) {
+            var arr = monthlyRaw[ids[ii]];
+            if (!arr || !arr.length) { continue; }
+            for (var jj = 0; jj < arr.length; jj++) {
+              var row = arr[jj];
+              var dt = new Date(row.start);
+              if (isNaN(dt.getTime())) { continue; }
+              var yr = dt.getFullYear();
+              var mo = dt.getMonth();
+              if (yr > curY || (yr === curY && mo > curM)) { continue; }
+              if (!byYear[yr]) {
+                byYear[yr] = [];
+                for (var z = 0; z < 12; z++) { byYear[yr].push({ exp: 0, imp: 0, has: false }); }
+              }
+              var val = parseFloat(row.change);
+              if (!isNaN(val) && val >= 0) {
+                byYear[yr][mo][field] += val;
+                byYear[yr][mo].has = true;
+              }
+            }
+          }
+        };
+        accumMonthly(cfg.gridOutStats || [], 'exp');
+        accumMonthly(cfg.gridInStats || [], 'imp');
+
+        var curves = [];
+        for (var yKey in byYear) {
+          if (!byYear.hasOwnProperty(yKey)) { continue; }
+          var yNum = parseInt(yKey, 10);
+          var monthsArr = byYear[yKey];
+          if (!monthsArr[0].has && !monthsArr[1].has) { continue; }
+
+          var isCur = (yNum === curY);
+          var cumExp = 0;
+          var cumImp = 0;
+          var ytdExp = 0;
+          var ytdImp = 0;
+          var ytdRecorded = false;
+          var pts = [{ x: 0, cumNet: 0 }];
+
+          for (var mm = 0; mm < 12; mm++) {
+            if (isCur && mm > curM) { break; }
+            if (!monthsArr[mm].has) { continue; }
+
+            if (mm === curM) {
+              if (isCur) {
+                cumExp += monthsArr[mm].exp;
+                cumImp += monthsArr[mm].imp;
+                ytdExp = cumExp;
+                ytdImp = cumImp;
+                ytdRecorded = true;
+                pts.push({ x: todayFracX, cumNet: cumExp - cumImp });
+              } else {
+                var part = mtdByYear[yNum];
+                if (part) {
+                  ytdExp = cumExp + part.exp;
+                  ytdImp = cumImp + part.imp;
+                  ytdRecorded = true;
+                  pts.push({ x: todayFracX, cumNet: ytdExp - ytdImp });
+                }
+                cumExp += monthsArr[mm].exp;
+                cumImp += monthsArr[mm].imp;
+                if (!ytdRecorded) {
+                  ytdExp = cumExp;
+                  ytdImp = cumImp;
+                  ytdRecorded = true;
+                }
+                pts.push({ x: mm + 1, cumNet: cumExp - cumImp });
+              }
+            } else {
+              cumExp += monthsArr[mm].exp;
+              cumImp += monthsArr[mm].imp;
+              pts.push({ x: mm + 1, cumNet: cumExp - cumImp });
+            }
+          }
+
+          if (!ytdRecorded) {
+            ytdExp = cumExp;
+            ytdImp = cumImp;
+          }
+
+          if (pts.length >= 2) {
+            curves.push({
+              year: yNum,
+              isCurrent: isCur,
+              points: pts,
+              ytdExp: ytdExp,
+              ytdImp: ytdImp,
+              ytdNet: ytdExp - ytdImp,
+              finalNet: cumExp - cumImp
             });
           }
         }
-        parsed.sort(function (a, b) { return b.year - a.year; });
-        energyHistoryCache = parsed;
+        curves.sort(function (a, b) { return b.year - a.year; });
+        yearlyNetCurvesCache = curves;
+        energyHistoryCache = curves;
       }
-      energyHistoryFetchedAt = new Date().getTime();
-      if (typeof client.getYearlyMonthlyNetGrid !== 'function') {
-        energyHistoryFetching = false;
-      }
+
       if (initialBootDone) {
         if (ambientActive) {
           renderAmbientMode();
@@ -5993,76 +6051,26 @@
           renderCurrentTab(true);
         }
       }
-      // Unblock boot splash immediately once Home's same-day history is ready (don't wait on full-year monthly chart!)
-      notifyBootReady();
+      if (onDone) { onDone(); }
+    };
+
+    client.getEnergySameDayHistory(uniqueIds, 5, function (err, list) {
+      if (!err && list && list.length) {
+        for (var r = 0; r < list.length; r++) {
+          var gi = sumFromStats(list[r].stats, cfg.gridInStats);
+          var go = sumFromStats(list[r].stats, cfg.gridOutStats);
+          if ((gi + go) > 0.05) {
+            mtdByYear[list[r].year] = { exp: go, imp: gi };
+          }
+        }
+      }
+      finalizeCombined();
     });
 
     if (typeof client.getYearlyMonthlyNetGrid === 'function') {
       client.getYearlyMonthlyNetGrid(cfg.gridOutStats, cfg.gridInStats, 5, function (yErr, yRes) {
-        energyHistoryFetching = false;
-        if (!yErr && yRes) {
-          var curY = new Date().getFullYear();
-          var curM = new Date().getMonth();
-          var byYear = {};
-          var accumMonthly = function (ids, field) {
-            for (var ii = 0; ii < ids.length; ii++) {
-              var arr = yRes[ids[ii]];
-              if (!arr || !arr.length) { continue; }
-              for (var jj = 0; jj < arr.length; jj++) {
-                var row = arr[jj];
-                var dt = new Date(row.start);
-                if (isNaN(dt.getTime())) { continue; }
-                var yr = dt.getFullYear();
-                var mo = dt.getMonth();
-                if (yr > curY || (yr === curY && mo > curM)) { continue; }
-                if (!byYear[yr]) {
-                  byYear[yr] = [];
-                  for (var z = 0; z < 12; z++) { byYear[yr].push({ exp: 0, imp: 0, has: false }); }
-                }
-                var val = parseFloat(row.change);
-                if (!isNaN(val) && val >= 0) {
-                  byYear[yr][mo][field] += val;
-                  byYear[yr][mo].has = true;
-                }
-              }
-            }
-          };
-          accumMonthly(cfg.gridOutStats || [], 'exp');
-          accumMonthly(cfg.gridInStats || [], 'imp');
-
-          var curves = [];
-          for (var yKey in byYear) {
-            if (!byYear.hasOwnProperty(yKey)) { continue; }
-            var yNum = parseInt(yKey, 10);
-            var monthsArr = byYear[yKey];
-            // Only include years with Q1 data (Jan or Feb) so full-year cumulative curves start cleanly at Jan
-            if (!monthsArr[0].has && !monthsArr[1].has) { continue; }
-            var cum = 0;
-            var pts = [];
-            for (var mm = 0; mm < 12; mm++) {
-              if (!monthsArr[mm].has) { continue; }
-              cum += (monthsArr[mm].exp - monthsArr[mm].imp);
-              pts.push({ month: mm, cumNet: cum });
-            }
-            if (pts.length >= 2) {
-              curves.push({
-                year: yNum,
-                isCurrent: yNum === curY,
-                points: pts,
-                finalNet: cum
-              });
-            }
-          }
-          curves.sort(function (a, b) { return b.year - a.year; });
-          yearlyNetCurvesCache = curves;
-          if (initialBootDone) {
-            if (ambientActive) {
-              renderAmbientMode();
-            } else if (activeTab === 'energy') {
-              renderCurrentTab(true);
-            }
-          }
-        }
+        if (!yErr && yRes) { monthlyRaw = yRes; }
+        finalizeCombined();
       });
     }
   }

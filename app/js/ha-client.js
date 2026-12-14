@@ -677,8 +677,10 @@
     var remaining = count;
     var self = this;
 
+    // Fetch month-to-date (1st of current month through current day) for each past year
+    // so YTD cumulative net grid as-of-today is exact to the day across every year.
     function queryYear(yr) {
-      var s = new Date(yr, curM, curD, 0, 0, 0, 0);
+      var s = new Date(yr, curM, 1, 0, 0, 0, 0);
       var e = new Date(yr, curM, curD, 23, 59, 59, 0);
       self.sendCommand({
         type: 'recorder/statistics_during_period',

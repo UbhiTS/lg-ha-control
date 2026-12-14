@@ -437,10 +437,10 @@
   DemoHAClient.prototype.getEnergySameDayHistory = function (statIds, yearsBack, cb) {
     var curY = new Date().getFullYear();
     var rows = [
-      { year: curY - 1, solar: 21.4, exp: 7.2, imp: 11.8 },
-      { year: curY - 2, solar: 18.6, exp: 5.4, imp: 14.2 },
-      { year: curY - 3, solar: 26.1, exp: 11.0, imp: 6.3 },
-      { year: curY - 4, solar: 22.9, exp: 8.5, imp: 9.1 }
+      { year: curY - 1, solar: 280, exp: 95, imp: 310 },
+      { year: curY - 2, solar: 310, exp: 140, imp: 260 },
+      { year: curY - 3, solar: 240, exp: 80, imp: 360 },
+      { year: curY - 4, solar: 330, exp: 155, imp: 250 }
     ];
     var out = [];
     for (var i = 0; i < rows.length; i++) {

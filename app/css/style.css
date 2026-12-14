@@ -6399,6 +6399,20 @@ button, input {
 .ckpi-yoy-net.is-export { color: #4ade80; }
 .ckpi-yoy-net.is-import { color: #fda4af; }
 
+.ckpi-yoy-net-wide {
+  width: 78px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.ckpi-yoy-net-wide.is-export { color: #4ade80; }
+.ckpi-yoy-net-wide.is-import { color: #fda4af; }
+
 .ckpi-yoy-sol {
   width: 34px;
   -webkit-flex-shrink: 0;
@@ -6482,6 +6496,18 @@ button, input {
 
 .eyoy-leg-val.is-export { color: #4ade80; }
 .eyoy-leg-val.is-import { color: #fda4af; }
+
+.eyoy-leg-note {
+  margin-left: auto;
+  display: -webkit-inline-flex;
+  display: inline-flex;
+  -webkit-align-items: center;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 500;
+  color: #64748b;
+  padding: 0 6px 6px 6px;
+}
 
 .eyoy-chart-box {
   width: 100%;
@@ -6610,17 +6636,31 @@ button, input {
 }
 
 .eyoy-net {
-  width: 116px;
+  width: 122px;
   -webkit-flex-shrink: 0;
   flex-shrink: 0;
   text-align: right;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 700;
   color: #f8fafc;
 }
 
 .eyoy-net.is-export { color: #4ade80; }
 .eyoy-net.is-import { color: #fda4af; }
+
+.eyoy-yearend {
+  width: 112px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 15px;
+  font-weight: 600;
+  color: #64748b;
+  margin-left: 14px;
+}
+
+.eyoy-yearend.is-export { color: rgba(134, 239, 172, 0.72); }
+.eyoy-yearend.is-import { color: rgba(253, 164, 175, 0.72); }
 
 /* ==================== ROTATING AMBIENT WALL DISPLAY (v2.4.0) ==================== */
 .ambient-overlay.slide-0 {
