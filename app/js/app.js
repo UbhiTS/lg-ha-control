@@ -2729,12 +2729,12 @@
     if (wideMode) {
       var spPct = eSnap.selfPoweredPct !== null ? Math.max(0, Math.min(100, Math.round(eSnap.selfPoweredPct))) : null;
       var spColHtml = spPct !== null
-        ? ('<div class="amb-net-divider"></div>' +
-           '<div class="amb-net-sp-block">' +
+        ? ('<div class="amb-net-sp-block">' +
              '<div class="amb-net-sp-val">' + spPct + '<span>%</span></div>' +
              '<div class="amb-net-sp-lbl">Self-Powered</div>' +
              '<div class="amb-net-sp-bar"><div class="amb-net-sp-fill" style="width:' + spPct + '%;"></div></div>' +
-           '</div>')
+           '</div>' +
+           '<div class="amb-net-divider"></div>')
         : '';
       return (
         '<div class="amb-net-hero">' +
@@ -2744,6 +2744,7 @@
               '<span class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</span>' +
             '</div>' +
             '<div class="amb-net-metrics-pair">' +
+              spColHtml +
               '<div class="amb-net-main-block">' +
                 '<div class="amb-net-hero-val' + netCls + '">' + escapeHtml(netStr) + '</div>' +
                 '<div class="amb-net-split-line">' +
@@ -2752,7 +2753,6 @@
                   '<span class="imp">\u2193 ' + imp.toFixed(1) + ' ' + unit + '</span>' +
                 '</div>' +
               '</div>' +
-              spColHtml +
             '</div>' +
           '</div>' +
           '<div class="amb-net-hero-dial">' + svgHtml + '</div>' +
