@@ -2484,7 +2484,7 @@
         '<div class="eyoy-chart-box">' +
           buildYearlyNetComparisonSvg(curves, now, {
             width: compact ? 840 : 1380,
-            height: compact ? 310 : 290,
+            height: compact ? 350 : 290,
             uid: compact ? 'ambYrNet' : 'engYrNet'
           }) +
         '</div>' +
@@ -4461,19 +4461,86 @@
 
     if (twinMode) {
       var shortFullDate = shortMonths[fullDate.getMonth()] + ' ' + fullDate.getDate();
+      var todayShort = shortMonths[now.getMonth()] + ' ' + now.getDate();
+
+      // Exact matching quadratic Bezier arc geometry as Sun Path (400 x 74)
+      var ax0 = 36;
+      var ax1 = 364;
+      var baseY = 58;
+      var peakY = 12;
+      var midX = (ax0 + ax1) / 2;
+      var ctrlY = 2 * peakY - baseY;
+
+      var bezPt = function (t) {
+        var mt = 1 - t;
+        return {
+          x: mt * mt * ax0 + 2 * mt * t * midX + t * t * ax1,
+          y: mt * mt * baseY + 2 * mt * t * ctrlY + t * t * baseY
+        };
+      };
+
+      // Draw crisp miniature phase icon at (px, py) for a given lunar fraction f (0..1)
+      var miniMoon = function (px, py, mr, f, highlight) {
+        var out = '';
+        if (highlight) {
+          out += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + (mr + 5.5) + '" fill="rgba(254,240,138,0.22)"/>';
+        }
+        out += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + mr + '" fill="#0f172a" stroke="' + (highlight ? '#ffffff' : 'rgba(165,180,252,0.55)') + '" stroke-width="' + (highlight ? '2' : '1.2') + '"/>';
+        var il = (1 - Math.cos(2 * Math.PI * f)) / 2;
+        if (il >= 0.96) {
+          out += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + (mr - 0.6).toFixed(1) + '" fill="#fef08a"/>';
+        } else if (il > 0.04) {
+          var mrx = Math.max(0.4, Math.abs(Math.cos(2 * Math.PI * f)) * (mr - 0.6));
+          var wax = f < 0.5;
+          var oSw = wax ? 1 : 0;
+          var iSw = wax ? (f < 0.25 ? 0 : 1) : (f < 0.75 ? 0 : 1);
+          var ty = py - (mr - 0.6);
+          var by = py + (mr - 0.6);
+          var md = 'M ' + px.toFixed(1) + ' ' + ty.toFixed(1) +
+            ' A ' + (mr - 0.6).toFixed(1) + ' ' + (mr - 0.6).toFixed(1) + ' 0 0 ' + oSw + ' ' + px.toFixed(1) + ' ' + by.toFixed(1) +
+            ' A ' + mrx.toFixed(1) + ' ' + (mr - 0.6).toFixed(1) + ' 0 0 ' + iSw + ' ' + px.toFixed(1) + ' ' + ty.toFixed(1) + ' Z';
+          out += '<path d="' + md + '" fill="' + (highlight ? '#fef08a' : '#cbd5e1') + '"/>';
+        }
+        return out;
+      };
+
+      // 5 milestone moon phases along the arc: New (0), 1st Qtr (0.25), Full (0.5), Last Qtr (0.75), New (1.0)
+      var milestones = [0, 0.25, 0.5, 0.75, 1.0];
+      var msHtml = '';
+      for (var mi = 0; mi < milestones.length; mi++) {
+        var mf = milestones[mi];
+        var mp = bezPt(mf);
+        msHtml += miniMoon(mp.x, mp.y, mf === 0.5 ? 6.2 : 4.8, mf, false);
+      }
+
+      // Current date position along the 29.5-day lunar cycle arc
+      var curPt = bezPt(frac);
+      var curOrbHtml = miniMoon(curPt.x, curPt.y, 7.2, frac, true);
+      var curDateSub = todayShort + ' \u00B7 ' + phaseName + ' (Day ' + Math.max(1, Math.round(age)) + '/29)';
+
+      var moonArcSvg =
+        '<svg viewBox="0 0 400 74" width="100%" height="84">' +
+          '<defs>' +
+            '<linearGradient id="moonArcGrad" x1="0" y1="0" x2="1" y2="0">' +
+              '<stop offset="0%" stop-color="#6366f1"/>' +
+              '<stop offset="50%" stop-color="#fef08a"/>' +
+              '<stop offset="100%" stop-color="#6366f1"/>' +
+            '</linearGradient>' +
+          '</defs>' +
+          '<line x1="14" y1="' + baseY + '" x2="386" y2="' + baseY + '" stroke="rgba(148,163,184,0.28)" stroke-width="1.5" stroke-dasharray="4 4"/>' +
+          '<path d="M ' + ax0 + ' ' + baseY + ' Q ' + midX + ' ' + ctrlY + ' ' + ax1 + ' ' + baseY + '" fill="none" stroke="url(#moonArcGrad)" stroke-width="2.8" opacity="0.88"/>' +
+          msHtml +
+          curOrbHtml +
+          '<text x="' + midX + '" y="71" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-weight="600">' + escapeHtml(curDateSub) + '</text>' +
+        '</svg>';
+
       return (
         '<div class="weather-sun-top-card is-moon-twin">' +
           '<div class="wsun-top-head">' +
             '<div class="wsun-top-kicker is-moon"><i class="mdi mdi-moon-waning-crescent"></i>Moon Phase</div>' +
             '<div class="wsun-status-pill is-moon">Full Moon \u00B7 ' + escapeHtml(fullCountdown) + '</div>' +
           '</div>' +
-          '<div class="wmoon-twin-mid">' +
-            '<div class="wmoon-twin-disc">' + moonSvg + '</div>' +
-            '<div class="wmoon-twin-info">' +
-              '<div class="wmoon-twin-name">' + escapeHtml(phaseName) + '</div>' +
-              '<div class="wmoon-twin-day">Day ' + Math.max(1, Math.round(age)) + ' of 29 \u00B7 Lunar Cycle</div>' +
-            '</div>' +
-          '</div>' +
+          moonArcSvg +
           '<div class="weather-sun-times">' +
             '<span>Lit <strong>' + illum + '%</strong></span>' +
             '<span>Next Full <strong>' + escapeHtml(shortFullDate) + '</strong></span>' +
@@ -5062,7 +5129,7 @@
     pills.push('<div class="amb-stat-chip"><span>Next 24h Rain</span><strong>' + escapeHtml(rainOutlookStr) + '</strong></div>');
 
     var chartHtml = futureHoursAll.length >= 4
-      ? '<div class="amb-w-chart-box">' + buildWeatherHourlyChartSvg(futureHoursAll, tempUnit, { ambient: true, width: 780, height: 255 }) + '</div>'
+      ? '<div class="amb-w-chart-box">' + buildWeatherHourlyChartSvg(futureHoursAll, tempUnit, { ambient: true, width: 780, height: 345 }) + '</div>'
       : '';
 
     var stripHours = futureHoursAll.slice(0, 7);
@@ -5533,20 +5600,66 @@
       var allLights = getLightEntities();
       var lOn = 0;
       for (var li = 0; li < allLights.length; li++) { if (allLights[li].state === 'on') { lOn++; } }
+
+      var allFans = getFanEntities();
+      var fansOn = 0;
+      for (var fi = 0; fi < allFans.length; fi++) { if (allFans[fi].state === 'on') { fansOn++; } }
+
+      var allClimates = getClimateEntities();
+      var hvacOn = 0, hvacHeat = 0, hvacCool = 0;
+      for (var hi = 0; hi < allClimates.length; hi++) {
+        var cst = allClimates[hi];
+        if (cst.state && cst.state !== 'off' && cst.state !== 'unavailable' && cst.state !== 'unknown') { hvacOn++; }
+        var cTi = getClimateTargetInfo(cst);
+        var cAct = getEffectiveHvacAction(cst, cTi);
+        if (cAct === 'heating') { hvacHeat++; }
+        else if (cAct === 'cooling') { hvacCool++; }
+      }
+      var hvacCls = '', hvacIc = 'mdi-thermometer', hvacLbl = '';
+      if (hvacHeat > 0 && hvacCool > 0) { hvacCls = 'hvac-heat'; hvacIc = 'mdi-thermostat'; hvacLbl = (hvacHeat + hvacCool) + ' HVAC Active'; }
+      else if (hvacHeat > 0) { hvacCls = 'hvac-heat'; hvacIc = 'mdi-fire'; hvacLbl = hvacHeat + ' Heating'; }
+      else if (hvacCool > 0) { hvacCls = 'hvac-cool'; hvacIc = 'mdi-snowflake'; hvacLbl = hvacCool + ' Cooling'; }
+      else if (hvacOn > 0) { hvacCls = 'hvac-on'; hvacIc = 'mdi-thermostat'; hvacLbl = hvacOn + ' HVAC On'; }
+
+      var allCovers = getCoverEntities();
+      var allLocks = getLockEntities();
+      var allSensors = getDoorWindowSensors();
+      var openCovers = 0;
+      var openTotal = 0;
+      for (var ci = 0; ci < allCovers.length; ci++) {
+        if (allCovers[ci].state === 'open' || allCovers[ci].state === 'opening') { openCovers++; openTotal++; }
+      }
+      for (var lk = 0; lk < allLocks.length; lk++) { if (allLocks[lk].state === 'unlocked') { openTotal++; } }
+      for (var ds = 0; ds < allSensors.length; ds++) { if (allSensors[ds].state === 'on') { openTotal++; } }
+
+      var homeRes = 0;
+      if (client && client.states) {
+        for (var hpid in client.states) {
+          if (client.states.hasOwnProperty(hpid) && getDomain(hpid) === 'person' && client.states[hpid].state === 'home') {
+            homeRes++;
+          }
+        }
+      }
+
+      var statusPillsHtml = '';
+      if (openTotal > 0) { statusPillsHtml += '<div class="cockpit-pill open-alert amb-status-pill"><i class="mdi mdi-door-open"></i>' + openTotal + ' Open</div>'; }
+      if (lOn > 0) { statusPillsHtml += '<div class="cockpit-pill lights-on amb-status-pill"><i class="mdi mdi-lightbulb-on"></i>' + lOn + ' Light' + (lOn === 1 ? '' : 's') + '</div>'; }
+      if (fansOn > 0) { statusPillsHtml += '<div class="cockpit-pill fans-on amb-status-pill"><i class="mdi mdi-fan"></i>' + fansOn + ' Fan' + (fansOn === 1 ? '' : 's') + '</div>'; }
+      if (hvacLbl) { statusPillsHtml += '<div class="cockpit-pill ' + hvacCls + ' amb-status-pill"><i class="mdi ' + hvacIc + '"></i>' + escapeHtml(hvacLbl) + '</div>'; }
+      if (homeRes > 0) { statusPillsHtml += '<div class="cockpit-pill home-ppl amb-status-pill"><i class="mdi mdi-account-group"></i>' + homeRes + ' Home</div>'; }
+      var statusRowHtml = statusPillsHtml ? ('<div class="ambient-status-pills">' + statusPillsHtml + '</div>') : '';
+
       dockHtml +=
         '<div class="ambient-dock-card">' +
           '<div class="ambient-dock-icon solar"><i class="mdi mdi-lightbulb-on"></i></div>' +
           '<div><div class="ambient-dock-label">Lights</div><div class="ambient-dock-val">' + lOn + ' On</div><div class="ambient-dock-sub">' + allLights.length + ' total</div></div>' +
         '</div>';
 
-      var allCovers = getCoverEntities();
-      var openDoors = 0;
-      for (var ci = 0; ci < allCovers.length; ci++) { if (allCovers[ci].state === 'open' || allCovers[ci].state === 'opening') { openDoors++; } }
-      if (openDoors > 0) {
+      if (openCovers > 0) {
         dockHtml +=
           '<div class="ambient-dock-card alert">' +
             '<div class="ambient-dock-icon alert"><i class="mdi mdi-garage-alert"></i></div>' +
-            '<div><div class="ambient-dock-label">Alert</div><div class="ambient-dock-val">' + openDoors + ' Open</div><div class="ambient-dock-sub">Garage / Cover</div></div>' +
+            '<div><div class="ambient-dock-label">Alert</div><div class="ambient-dock-val">' + openCovers + ' Open</div><div class="ambient-dock-sub">Garage / Cover</div></div>' +
           '</div>';
       } else {
         var nextEv = getNextCalendarSummary();
@@ -5564,6 +5677,7 @@
           '<div class="ambient-clock">' + escapeHtml(timeStr) + '</div>' +
           '<div class="ambient-date">' + escapeHtml(dateStr) + '</div>' +
           weatherRowHtml +
+          statusRowHtml +
         '</div>' +
         '<div class="ambient-dock">' + dockHtml + '</div>';
     } else if (slideId === 'energy') {
