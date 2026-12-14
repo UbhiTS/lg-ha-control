@@ -647,6 +647,48 @@
     });
   };
 
+  HAClient.prototype.getEnergySameDayHistory = function (statIds, yearsBack, callback) {
+    if (!statIds || !statIds.length) {
+      if (callback) { callback(null, []); }
+      return;
+    }
+    var count = yearsBack || 5;
+    var now = new Date();
+    var curY = now.getFullYear();
+    var curM = now.getMonth();
+    var curD = now.getDate();
+    var results = [];
+    var remaining = count;
+    var self = this;
+
+    function queryYear(yr) {
+      var s = new Date(yr, curM, curD, 0, 0, 0, 0);
+      var e = new Date(yr, curM, curD, 23, 59, 59, 0);
+      self.sendCommand({
+        type: 'recorder/statistics_during_period',
+        start_time: s.toISOString(),
+        end_time: e.toISOString(),
+        statistic_ids: statIds,
+        period: 'day',
+        units: { energy: 'kWh' },
+        types: ['change']
+      }, function (err, res) {
+        if (!err && res) {
+          results.push({ year: yr, stats: res });
+        }
+        remaining--;
+        if (remaining <= 0) {
+          results.sort(function (a, b) { return b.year - a.year; });
+          if (callback) { callback(null, results); }
+        }
+      });
+    }
+
+    for (var i = 1; i <= count; i++) {
+      queryYear(curY - i);
+    }
+  };
+
   HAClient.prototype.getCalendarEvents = function (calendarIds, startIso, endIso, callback) {
     if (!calendarIds || !calendarIds.length) {
       if (callback) { callback(null, {}); }

@@ -74,6 +74,9 @@
   var energyDayStatsCache = {};
   var energyStatsFetchedAt = 0;
   var energyStatsFetching = false;
+  var energyHistoryCache = [];
+  var energyHistoryFetchedAt = 0;
+  var energyHistoryFetching = false;
   var energyEntitySet = {};
   var energyFlowMode = 'live'; // 'live' | 'today'
   var climateSensorSet = {};
@@ -90,6 +93,8 @@
   var ambientActive = false;
   var ambientShiftTimer = null;
   var ambientShiftStep = 0;
+  var ambientSlideIdx = 0;
+  var ambientRotateTimer = null;
   var ambientIdleTimer = null;
   var ambientPrevFocusId = null;
   var renderThrottleTimer = null;
@@ -141,7 +146,8 @@
       go2rtcUrl: (saved.go2rtcUrl !== undefined ? saved.go2rtcUrl : (def.go2rtcUrl || '')).replace(/\/+$/, ''),
       defaultArea: (saved.defaultArea || def.defaultArea || 'living room').toLowerCase(),
       cameraRefreshMs: parseInt(saved.cameraRefreshMs || def.cameraRefreshMs || 12000, 10),
-      ambientIdleMin: parseInt(saved.ambientIdleMin || 0, 10) || 0
+      ambientIdleMin: parseInt(saved.ambientIdleMin || 0, 10) || 0,
+      ambientSlideSec: saved.ambientSlideSec !== undefined ? (parseInt(saved.ambientSlideSec, 10) || 0) : 10
     };
   }
 
@@ -2184,6 +2190,163 @@
     );
   }
 
+  function formatShortMonthDay(now) {
+    var sm = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return sm[now.getMonth()] + ' ' + now.getDate();
+  }
+
+  function buildHomePastYearsCardHtml(eSnap, now) {
+    var rows = energyHistoryCache || [];
+    if (rows.length === 0) { return ''; }
+
+    var todayExp = eSnap.gridOutKwh || 0;
+    var todayImp = eSnap.gridInKwh || 0;
+    var hasTodayGrid = (eSnap.gridOutKwh !== null || eSnap.gridInKwh !== null);
+    var todayNet = todayExp - todayImp;
+
+    var maxAbs = Math.max(5, Math.abs(todayNet));
+    var sumPast = 0;
+    var bestPast = -999999;
+    for (var i = 0; i < rows.length; i++) {
+      var a = Math.abs(rows[i].net);
+      if (a > maxAbs) { maxAbs = a; }
+      sumPast += rows[i].net;
+      if (rows[i].net > bestPast) { bestPast = rows[i].net; }
+    }
+    var avgPast = sumPast / rows.length;
+    var deltaAvg = todayNet - avgPast;
+
+    var badgeTxt = rows.length + '-Yr History';
+    var badgeCls = '';
+    if (hasTodayGrid) {
+      if (todayNet > bestPast + 0.05) {
+        badgeTxt = 'Best in ' + (rows.length + 1) + ' yrs';
+        badgeCls = '';
+      } else {
+        badgeTxt = 'vs Avg ' + (deltaAvg >= 0 ? '+' : '') + deltaAvg.toFixed(1);
+        badgeCls = deltaAvg >= 0 ? '' : ' high';
+      }
+    }
+
+    var listHtml = '<div class="ckpi-yoy-list">';
+    var limit = Math.min(5, rows.length);
+    for (var r = 0; r < limit; r++) {
+      var row = rows[r];
+      var isExp = row.net > 0.05;
+      var isImp = row.net < -0.05;
+      var pct = Math.min(100, Math.max(6, Math.round((Math.abs(row.net) / maxAbs) * 100)));
+      var netStr = (isExp ? '+' : (isImp ? '-' : '')) + Math.abs(row.net).toFixed(1);
+      var cls = isExp ? 'is-export' : (isImp ? 'is-import' : '');
+      listHtml +=
+        '<div class="ckpi-yoy-row">' +
+          '<span class="ckpi-yoy-yr">' + row.year + '</span>' +
+          '<div class="ckpi-yoy-bar">' +
+            '<div class="ckpi-yoy-half left">' + (isImp ? '<div class="ckpi-yoy-fill imp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
+            '<div class="ckpi-yoy-zero"></div>' +
+            '<div class="ckpi-yoy-half right">' + (isExp ? '<div class="ckpi-yoy-fill exp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
+          '</div>' +
+          '<span class="ckpi-yoy-net ' + cls + '">' + escapeHtml(netStr) + '</span>' +
+          '<span class="ckpi-yoy-sol">' + (row.solar > 0.05 ? (row.solar.toFixed(0) + '\u2600') : '--') + '</span>' +
+        '</div>';
+    }
+    listHtml += '</div>';
+
+    return (
+      '<div class="cockpit-kpi-card is-yoy focusable" data-focus-id="ckpi-yoy" data-jump="energy">' +
+        '<div class="ckpi-gauge-head">' +
+          '<div class="cockpit-kpi-label">' + escapeHtml(formatShortMonthDay(now)) + ' \u00B7 Past Years</div>' +
+          '<div class="cockpit-kpi-badge' + badgeCls + '">' + escapeHtml(badgeTxt) + '</div>' +
+        '</div>' +
+        listHtml +
+      '</div>'
+    );
+  }
+
+  function buildEnergyPastYearsSectionHtml(snap, now, compact) {
+    var rows = energyHistoryCache || [];
+    if (rows.length === 0) { return ''; }
+
+    var fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    var dateLbl = fullMonths[now.getMonth()] + ' ' + now.getDate();
+
+    var allRows = [];
+    if (snap.gridInKwh !== null || snap.gridOutKwh !== null || snap.solarKwh !== null) {
+      var tExp = snap.gridOutKwh || 0;
+      var tImp = snap.gridInKwh || 0;
+      allRows.push({
+        year: now.getFullYear(),
+        isToday: true,
+        solar: snap.solarKwh || 0,
+        gridOut: tExp,
+        gridIn: tImp,
+        net: tExp - tImp
+      });
+    }
+    for (var i = 0; i < rows.length; i++) {
+      allRows.push({
+        year: rows[i].year,
+        isToday: false,
+        solar: rows[i].solar,
+        gridOut: rows[i].gridOut,
+        gridIn: rows[i].gridIn,
+        net: rows[i].net
+      });
+    }
+
+    var maxAbs = 5;
+    var sumPast = 0;
+    for (var m = 0; m < allRows.length; m++) {
+      if (Math.abs(allRows[m].net) > maxAbs) { maxAbs = Math.abs(allRows[m].net); }
+    }
+    for (var p = 0; p < rows.length; p++) { sumPast += rows[p].net; }
+    var avgPast = sumPast / rows.length;
+
+    var rowsHtml = '';
+    for (var r = 0; r < allRows.length; r++) {
+      var item = allRows[r];
+      var isExp = item.net > 0.05;
+      var isImp = item.net < -0.05;
+      var pct = Math.min(100, Math.max(5, Math.round((Math.abs(item.net) / maxAbs) * 100)));
+      var netCls = isExp ? 'is-export' : (isImp ? 'is-import' : '');
+      var netStr = (isExp ? '+' : (isImp ? '-' : '')) + Math.abs(item.net).toFixed(1) + ' kWh';
+      rowsHtml +=
+        '<div class="eyoy-row' + (item.isToday ? ' is-today' : '') + '">' +
+          '<div class="eyoy-yr">' +
+            '<span>' + item.year + '</span>' +
+            (item.isToday ? '<span class="eyoy-today-tag">TODAY</span>' : '') +
+          '</div>' +
+          '<div class="eyoy-metric solar"><i class="mdi mdi-white-balance-sunny"></i>' + item.solar.toFixed(1) + ' kWh</div>' +
+          (compact ? '' : ('<div class="eyoy-metric exp"><i class="mdi mdi-arrow-up"></i>' + item.gridOut.toFixed(1) + ' kWh</div>')) +
+          (compact ? '' : ('<div class="eyoy-metric imp"><i class="mdi mdi-arrow-down"></i>' + item.gridIn.toFixed(1) + ' kWh</div>')) +
+          '<div class="eyoy-bar-wrap">' +
+            '<div class="ckpi-yoy-half left">' + (isImp ? '<div class="ckpi-yoy-fill imp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
+            '<div class="ckpi-yoy-zero"></div>' +
+            '<div class="ckpi-yoy-half right">' + (isExp ? '<div class="ckpi-yoy-fill exp" style="width:' + pct + '%;"></div>' : '') + '</div>' +
+          '</div>' +
+          '<div class="eyoy-net ' + netCls + '">' + escapeHtml(netStr) + '</div>' +
+        '</div>';
+    }
+
+    var badgeText = rows.length + '-Yr Avg Net: ' + (avgPast >= 0 ? '+' : '') + avgPast.toFixed(1) + ' kWh';
+    return (
+      '<div class="energy-panel energy-yoy-panel' + (compact ? ' is-compact' : '') + '">' +
+        '<div class="energy-panel-head">' +
+          '<div class="energy-panel-title"><i class="mdi mdi-history" style="color:#38bdf8;margin-right:8px;"></i>This Date in Past Years (' + escapeHtml(dateLbl) + ')</div>' +
+          '<div class="energy-panel-badge">' + escapeHtml(badgeText) + '</div>' +
+        '</div>' +
+        '<div class="eyoy-head-row' + (compact ? ' is-compact' : '') + '">' +
+          '<div class="eyoy-yr">Year</div>' +
+          '<div class="eyoy-metric">Solar</div>' +
+          (compact ? '' : '<div class="eyoy-metric">Exported</div>') +
+          (compact ? '' : '<div class="eyoy-metric">Imported</div>') +
+          '<div class="eyoy-bar-wrap eyoy-bar-legend"><span>\u2190 Net Import</span><span>Net Export \u2192</span></div>' +
+          '<div class="eyoy-net" style="color:#94a3b8;">Net Grid</div>' +
+        '</div>' +
+        '<div class="eyoy-list">' + rowsHtml + '</div>' +
+      '</div>'
+    );
+  }
+
   function buildNetGridGaugeCardHtml(eSnap) {
     var hasDay = eSnap.gridInKwh !== null || eSnap.gridOutKwh !== null;
     var imp = hasDay ? (eSnap.gridInKwh || 0) : (eSnap.gridKw !== null && eSnap.gridKw > 0 ? eSnap.gridKw : 0);
@@ -2648,6 +2811,7 @@
 
   function renderHomeTab(titleEl, subEl, actionsEl, bodyEl) {
     ensureEnergyDayStats(false);
+    ensureEnergyHistoryStats(false);
     ensureCalendarMonthEvents();
     cameraEntityIds = [];
 
@@ -2826,16 +2990,18 @@
           '<div class="cockpit-spark-wrap">' + buildSparklineSvg(batVals, '#10b981', 'spBat', true) + '</div>' +
         '</div>' +
 
-        // KPI 4: Indoor Climate (24h)
-        '<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-climate" data-jump="thermostats">' +
-          '<div>' +
-            '<div class="cockpit-kpi-label">Indoor Climate (24h)</div>' +
-            '<div class="cockpit-kpi-val">' + escapeHtml(indoorMean !== null ? (indoorMean.toFixed(1) + tempUnit) : '--') + '</div>' +
-            '<div class="cockpit-kpi-badge' + climBandCls + '">' + escapeHtml(climBand) + '</div>' +
-            '<div class="cockpit-kpi-sub">' + escapeHtml(climSub) + '</div>' +
-          '</div>' +
-          '<div class="cockpit-spark-wrap">' + buildSparklineSvg(tempVals, '#06b6d4', 'spClim', false) + '</div>' +
-        '</div>' +
+        // KPI 5: This Date in Past Years (when multi-year grid history exists) or Indoor Climate (24h)
+        (energyHistoryCache.length > 0
+          ? buildHomePastYearsCardHtml(eSnap, now)
+          : ('<div class="cockpit-kpi-card focusable" data-focus-id="ckpi-climate" data-jump="thermostats">' +
+              '<div>' +
+                '<div class="cockpit-kpi-label">Indoor Climate (24h)</div>' +
+                '<div class="cockpit-kpi-val">' + escapeHtml(indoorMean !== null ? (indoorMean.toFixed(1) + tempUnit) : '--') + '</div>' +
+                '<div class="cockpit-kpi-badge' + climBandCls + '">' + escapeHtml(climBand) + '</div>' +
+                '<div class="cockpit-kpi-sub">' + escapeHtml(climSub) + '</div>' +
+              '</div>' +
+              '<div class="cockpit-spark-wrap">' + buildSparklineSvg(tempVals, '#06b6d4', 'spClim', false) + '</div>' +
+            '</div>')) +
       '</div>';
 
     // 3. BOTTOM 3-COLUMN BENTO ROW: Weather/Clock | Energy Distribution + 4 Vertical Bars | Monthly Calendar
@@ -4376,6 +4542,251 @@
     return best;
   }
 
+  function getAmbientSlides(eSnap, w) {
+    var slides = ['clock'];
+    if (eSnap && eSnap.hasEnergy) { slides.push('energy'); }
+    if (w) { slides.push('weather'); }
+    slides.push('home');
+    return slides;
+  }
+
+  function buildAmbientWeatherSlideHtml(now, w, indoorAvg) {
+    var attrs = (w && w.attributes) ? w.attributes : {};
+    var cond = (w && w.state) ? w.state : 'sunny';
+    var tempUnit = attrs.temperature_unit || '\u00B0F';
+    var curNum = attrs.temperature !== undefined ? parseFloat(attrs.temperature) : null;
+    var curStr = (curNum !== null && !isNaN(curNum)) ? (Math.round(curNum) + tempUnit) : '--';
+    var condLbl = formatWeatherCondLabel(cond);
+
+    var hourly = (weatherForecastCache.entityId === (w && w.entity_id) && weatherForecastCache.hourly.length > 0)
+      ? weatherForecastCache.hourly : [];
+    var daily = (weatherForecastCache.entityId === (w && w.entity_id) && weatherForecastCache.daily.length > 0)
+      ? weatherForecastCache.daily : (attrs.forecast || []);
+
+    var feels = attrs.apparent_temperature !== undefined ? Math.round(attrs.apparent_temperature) + tempUnit : null;
+    var hum = attrs.humidity !== undefined ? Math.round(attrs.humidity) + '%' : null;
+    var wind = attrs.wind_speed !== undefined ? Math.round(attrs.wind_speed) + ' ' + (attrs.wind_speed_unit || 'mph') : null;
+    var uv = attrs.uv_index !== undefined ? parseFloat(attrs.uv_index).toFixed(1) : null;
+
+    var pills = [];
+    if (feels) { pills.push('<div class="amb-stat-chip"><span>Feels Like</span><strong>' + escapeHtml(feels) + '</strong></div>'); }
+    if (indoorAvg !== null) { pills.push('<div class="amb-stat-chip"><span>Indoors</span><strong>' + indoorAvg + tempUnit + '</strong></div>'); }
+    if (hum) { pills.push('<div class="amb-stat-chip"><span>Humidity</span><strong>' + escapeHtml(hum) + '</strong></div>'); }
+    if (wind) { pills.push('<div class="amb-stat-chip"><span>Wind</span><strong>' + escapeHtml(wind) + '</strong></div>'); }
+    if (uv !== null) { pills.push('<div class="amb-stat-chip"><span>UV Index</span><strong>' + escapeHtml(uv) + '</strong></div>'); }
+
+    var sunSt = (client && client.states) ? client.states['sun.sun'] : null;
+    var sunAttrs = sunSt ? (sunSt.attributes || {}) : {};
+    var riseDt = sunAttrs.next_rising ? new Date(sunAttrs.next_rising) : null;
+    var setDt = sunAttrs.next_setting ? new Date(sunAttrs.next_setting) : null;
+    var riseH = riseDt && !isNaN(riseDt.getTime()) ? (riseDt.getHours() + riseDt.getMinutes() / 60) : 6.8;
+    var setH = setDt && !isNaN(setDt.getTime()) ? (setDt.getHours() + setDt.getMinutes() / 60) : 17.5;
+    function ambNightCond(rawCond, isoStr) {
+      var lc = (rawCond || '').toLowerCase();
+      if (lc !== 'sunny') { return lc; }
+      var dt = isoStr ? new Date(isoStr) : now;
+      if (isNaN(dt.getTime())) { return lc; }
+      var hDec = dt.getHours() + (dt.getMinutes() / 60);
+      return (hDec < riseH || hDec >= setH) ? 'clear-night' : 'sunny';
+    }
+
+    // Next 8 hours
+    var futureHours = [];
+    var nowMs = now.getTime();
+    for (var fi = 0; fi < hourly.length && futureHours.length < 7; fi++) {
+      var hDt = new Date(hourly[fi].datetime);
+      if (isNaN(hDt.getTime()) || hDt.getTime() > (nowMs + 900000)) {
+        futureHours.push(hourly[fi]);
+      }
+    }
+    var hrHtml = '<div class="amb-hourly-strip">';
+    hrHtml +=
+      '<div class="amb-hr-col is-now">' +
+        '<div class="amb-hr-t">Now</div>' +
+        '<div>' + buildWeatherIconSvg(cond, 38) + '</div>' +
+        '<div class="amb-hr-v">' + escapeHtml(curStr) + '</div>' +
+      '</div>';
+    for (var hi = 0; hi < futureHours.length; hi++) {
+      var hItem = futureHours[hi];
+      var hCond = ambNightCond(hItem.condition, hItem.datetime);
+      var pop = hItem.precipitation_probability !== undefined ? Math.round(hItem.precipitation_probability) : 0;
+      hrHtml +=
+        '<div class="amb-hr-col">' +
+          '<div class="amb-hr-t">' + escapeHtml(formatHourLabel(hItem.datetime)) + '</div>' +
+          '<div>' + buildWeatherIconSvg(hCond, 36) + '</div>' +
+          '<div class="amb-hr-v">' + (hItem.temperature !== undefined ? (Math.round(hItem.temperature) + tempUnit) : '--') + '</div>' +
+          (pop >= 15 ? '<div class="amb-hr-rain"><i class="mdi mdi-water"></i>' + pop + '%</div>' : '<div class="amb-hr-rain">&nbsp;</div>') +
+        '</div>';
+    }
+    hrHtml += '</div>';
+
+    // 5-day forecast bars
+    var dHtml = '<div class="amb-daily-list">';
+    var dLim = Math.min(5, daily.length);
+    if (dLim > 0) {
+      var minAll = 999;
+      var maxAll = -999;
+      for (var di = 0; di < dLim; di++) {
+        var lo0 = daily[di].templow !== undefined ? daily[di].templow : daily[di].temperature;
+        var hi0 = daily[di].temperature;
+        if (lo0 !== undefined && lo0 < minAll) { minAll = lo0; }
+        if (hi0 !== undefined && hi0 > maxAll) { maxAll = hi0; }
+      }
+      var span = Math.max(1, maxAll - minAll);
+      var dNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      for (var dj = 0; dj < dLim; dj++) {
+        var dy = daily[dj];
+        var dt = new Date(dy.datetime);
+        var dLbl = dj === 0 ? 'Today' : (isNaN(dt.getTime()) ? ('D' + (dj + 1)) : dNames[dt.getDay()]);
+        var dCond = (dy.condition || '').toLowerCase();
+        if (dCond === 'clear-night') { dCond = 'sunny'; }
+        var loV = dy.templow !== undefined ? dy.templow : dy.temperature;
+        var hiV = dy.temperature;
+        var lPct = loV !== undefined ? Math.round(((loV - minAll) / span) * 100) : 0;
+        var wPct = (loV !== undefined && hiV !== undefined) ? Math.max(14, Math.round(((hiV - loV) / span) * 100)) : 50;
+        var dotHtml = '';
+        if (dj === 0 && curNum !== null) {
+          var cPct = Math.max(lPct, Math.min(lPct + wPct, Math.round(((curNum - minAll) / span) * 100)));
+          dotHtml = '<div class="cw-d-dot" style="left:' + cPct + '%;"></div>';
+        }
+        dHtml +=
+          '<div class="cw-daily-row amb-d-row">' +
+            '<div class="cw-d-day" style="width:62px;">' + escapeHtml(dLbl) + '</div>' +
+            '<div class="cw-d-ic">' + buildWeatherIconSvg(dCond, 28) + '</div>' +
+            '<div class="cw-d-lo">' + (loV !== undefined ? (Math.round(loV) + tempUnit) : '--') + '</div>' +
+            '<div class="cw-d-track"><div class="cw-d-fill" style="left:' + lPct + '%;width:' + wPct + '%;"></div>' + dotHtml + '</div>' +
+            '<div class="cw-d-hi">' + (hiV !== undefined ? (Math.round(hiV) + tempUnit) : '--') + '</div>' +
+          '</div>';
+      }
+    }
+    dHtml += '</div>';
+
+    return (
+      '<div class="ambient-split-2">' +
+        '<div class="ambient-panel amb-weather-hero-panel">' +
+          '<div class="amb-w-hero-top">' +
+            '<div>' + buildWeatherIconSvg(cond, 128) + '</div>' +
+            '<div class="amb-w-hero-txt">' +
+              '<div class="amb-w-big-temp">' + escapeHtml(curStr) + '</div>' +
+              '<div class="amb-w-big-cond">' + escapeHtml(condLbl) + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="amb-stat-row">' + pills.join('') + '</div>' +
+          '<div class="amb-sub-title">Next Hours</div>' +
+          hrHtml +
+        '</div>' +
+        '<div class="ambient-col-stack">' +
+          '<div class="ambient-panel amb-astro-pair">' +
+            '<div class="amb-astro-half">' + buildSunArcSvg(sunSt, now) + '</div>' +
+            '<div class="amb-astro-half">' + buildMoonPhaseCardHtml(now) + '</div>' +
+          '</div>' +
+          '<div class="ambient-panel" style="flex:1;">' +
+            '<div class="amb-sub-title" style="margin-top:0;">5-Day Outlook</div>' +
+            dHtml +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildAmbientEnergySlideHtml(now, eSnap) {
+    var liveMetrics =
+      '<div class="amb-stat-row" style="margin-top:14px;">' +
+        '<div class="amb-stat-chip solar"><span>Solar Now</span><strong>' + escapeHtml(formatPower(eSnap.solarKw)) + '</strong></div>' +
+        '<div class="amb-stat-chip"><span>House Load</span><strong>' + escapeHtml(formatPower(eSnap.houseKw)) + '</strong></div>' +
+        '<div class="amb-stat-chip bat"><span>Battery</span><strong>' + (eSnap.batSoc !== null ? (Math.round(eSnap.batSoc) + '%') : '--') + '</strong></div>' +
+        '<div class="amb-stat-chip"><span>Self-Powered</span><strong>' + (eSnap.selfPoweredPct !== null ? (eSnap.selfPoweredPct + '%') : '--') + '</strong></div>' +
+      '</div>';
+
+    var rightBottomHtml = energyHistoryCache.length > 0
+      ? buildEnergyPastYearsSectionHtml(eSnap, now, true)
+      : '<div class="ambient-panel">' +
+          '<div class="amb-sub-title" style="margin-top:0;">Today\u2019s Totals</div>' +
+          '<div class="amb-stat-row">' +
+            '<div class="amb-stat-chip solar"><span>Solar</span><strong>' + escapeHtml(formatKwh(eSnap.solarKwh)) + '</strong></div>' +
+            '<div class="amb-stat-chip"><span>Home</span><strong>' + escapeHtml(formatKwh(eSnap.houseKwh)) + '</strong></div>' +
+            '<div class="amb-stat-chip"><span>Grid In</span><strong>' + escapeHtml(formatKwh(eSnap.gridInKwh)) + '</strong></div>' +
+            '<div class="amb-stat-chip bat"><span>Grid Out</span><strong>' + escapeHtml(formatKwh(eSnap.gridOutKwh)) + '</strong></div>' +
+          '</div>' +
+        '</div>';
+
+    return (
+      '<div class="ambient-split-2">' +
+        '<div class="ambient-panel amb-energy-left">' +
+          '<div class="amb-sub-title" style="margin-top:0;">Today\u2019s Energy Distribution</div>' +
+          '<div class="amb-flow-wrap">' + buildEnergyFlowSvg(eSnap, 'today') + '</div>' +
+          liveMetrics +
+        '</div>' +
+        '<div class="ambient-col-stack">' +
+          '<div class="amb-gauge-box">' + buildNetGridGaugeCardHtml(eSnap) + '</div>' +
+          '<div style="flex:1;display:-webkit-flex;display:flex;flex-direction:column;">' + rightBottomHtml + '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
+  function buildAmbientHomeSlideHtml(now, fullDateStr) {
+    var allLights = getLightEntities();
+    var lOn = 0;
+    for (var li = 0; li < allLights.length; li++) { if (allLights[li].state === 'on') { lOn++; } }
+
+    var allFans = getFanEntities();
+    var fOn = 0;
+    for (var fi = 0; fi < allFans.length; fi++) { if (allFans[fi].state === 'on') { fOn++; } }
+
+    var allClimates = getClimateEntities();
+    var hvacOn = 0;
+    for (var ci = 0; ci < allClimates.length; ci++) {
+      var st = allClimates[ci].state;
+      if (st && st !== 'off' && st !== 'unavailable' && st !== 'unknown') { hvacOn++; }
+    }
+
+    var allCovers = getCoverEntities();
+    var allLocks = getLockEntities();
+    var allSensors = getDoorWindowSensors();
+    var openCount = 0;
+    for (var cv = 0; cv < allCovers.length; cv++) { if (allCovers[cv].state === 'open' || allCovers[cv].state === 'opening') { openCount++; } }
+    for (var lk = 0; lk < allLocks.length; lk++) { if (allLocks[lk].state === 'unlocked') { openCount++; } }
+    for (var ds = 0; ds < allSensors.length; ds++) { if (allSensors[ds].state === 'on') { openCount++; } }
+
+    var rooms = getRoomClimateSummaries();
+    var roomCardsHtml = '';
+    var maxRooms = Math.min(8, rooms.length);
+    for (var r = 0; r < maxRooms; r++) {
+      var rm = rooms[r];
+      roomCardsHtml +=
+        '<div class="amb-room-chip">' +
+          '<div class="amb-room-name">' + escapeHtml(rm.name) + '</div>' +
+          '<div class="amb-room-vals">' +
+            '<span class="amb-room-temp">' + (rm.temp !== null ? (Math.round(rm.temp) + '\u00B0') : '--') + '</span>' +
+            (rm.hum !== null ? '<span class="amb-room-hum">' + Math.round(rm.hum) + '%</span>' : '') +
+          '</div>' +
+        '</div>';
+    }
+    if (!roomCardsHtml) {
+      roomCardsHtml = '<div style="color:#64748b;font-size:18px;padding:24px 0;">All rooms nominal</div>';
+    }
+
+    return (
+      '<div class="ambient-split-2 amb-home-split">' +
+        '<div class="ambient-panel amb-home-left">' +
+          '<div class="amb-sub-title" style="margin-top:0;">Home Status</div>' +
+          '<div class="amb-stat-row" style="margin-bottom:22px;">' +
+            '<div class="amb-stat-chip' + (lOn > 0 ? ' solar' : '') + '"><span>Lights On</span><strong>' + lOn + ' / ' + allLights.length + '</strong></div>' +
+            '<div class="amb-stat-chip"><span>Fans On</span><strong>' + fOn + '</strong></div>' +
+            '<div class="amb-stat-chip"><span>HVAC Active</span><strong>' + hvacOn + '</strong></div>' +
+            '<div class="amb-stat-chip' + (openCount > 0 ? ' alert' : ' bat') + '"><span>Security</span><strong>' + (openCount > 0 ? (openCount + ' Open') : 'All Closed') + '</strong></div>' +
+          '</div>' +
+          '<div class="amb-sub-title">Room Climates</div>' +
+          '<div class="amb-room-grid">' + roomCardsHtml + '</div>' +
+        '</div>' +
+        '<div class="ambient-panel amb-cal-wrap">' +
+          buildCockpitCalendarHtml(now, fullDateStr) +
+        '</div>' +
+      '</div>'
+    );
+  }
+
   function renderAmbientMode() {
     var stage = document.getElementById('ambient-stage');
     if (!stage) { return; }
@@ -4390,6 +4801,20 @@
     var fullDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     var fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     var dateStr = fullDays[now.getDay()] + ', ' + fullMonths[now.getMonth()] + ' ' + now.getDate();
+    var fullDateStr = fullMonths[now.getMonth()] + ' ' + now.getDate() + ', ' + now.getFullYear();
+
+    var w = getPrimaryWeatherEntity();
+    var eSnap = getEnergySnapshot();
+    var indoorAvg = getIndoorAvgTemp();
+    var slides = getAmbientSlides(eSnap, w);
+    var safeIdx = ((ambientSlideIdx % slides.length) + slides.length) % slides.length;
+    ambientSlideIdx = safeIdx;
+    var slideId = slides[safeIdx];
+
+    var ov = document.getElementById('ambient-overlay');
+    if (ov && ambientActive) {
+      ov.className = 'ambient-overlay slide-' + (safeIdx % 4);
+    }
 
     // Presence pills (person.*)
     var peopleHtml = '';
@@ -4404,96 +4829,139 @@
       }
     }
 
-    // Weather + Indoor Temp pill
-    var w = getPrimaryWeatherEntity();
-    var indoorAvg = getIndoorAvgTemp();
-    var weatherParts = [];
-    if (w) {
-      var wa = w.attributes || {};
-      var wMdi = getWeatherMdiIcon(w.state);
-      var wTemp = wa.temperature !== undefined ? (Math.round(wa.temperature) + (wa.temperature_unit || '\u00B0')) : '';
-      weatherParts.push('<i class="mdi mdi-' + wMdi + '"></i><span>' + escapeHtml(wTemp + ' ' + formatWeatherCondLabel(w.state)) + '</span>');
-    }
-    if (indoorAvg !== null) {
-      weatherParts.push('<i class="mdi mdi-home-thermometer" style="color:#4ade80;"></i><span>Indoor ' + indoorAvg + '\u00B0</span>');
-    }
-    var weatherRowHtml = weatherParts.length > 0
-      ? '<div class="ambient-weather-row">' + weatherParts.join('<span class="ambient-weather-sep">|</span>') + '</div>'
-      : '';
+    var slideNames = {
+      clock: 'Clock & Pulse',
+      energy: 'Energy & Past Years',
+      weather: 'Weather & Sky',
+      home: 'Home & Calendar'
+    };
 
-    // Bottom Dock Cards (Energy if available, Lights On, Open Alert, Next Event)
-    var dockHtml = '';
-    var eSnap = getEnergySnapshot();
-    if (eSnap.hasEnergy) {
-      if (eSnap.solarKw !== null) {
-        dockHtml +=
-          '<div class="ambient-dock-card">' +
-            '<div class="ambient-dock-icon solar"><i class="mdi mdi-solar-power-variant"></i></div>' +
-            '<div><div class="ambient-dock-label">Solar</div><div class="ambient-dock-val">' + escapeHtml(formatPower(eSnap.solarKw)) + '</div>' +
-            (eSnap.solarKwh !== null ? '<div class="ambient-dock-sub">Today ' + escapeHtml(formatKwh(eSnap.solarKwh)) + '</div>' : '') + '</div>' +
-          '</div>';
+    var bodyHtml = '';
+    if (slideId === 'clock') {
+      var weatherParts = [];
+      if (w) {
+        var wa = w.attributes || {};
+        var wMdi = getWeatherMdiIcon(w.state);
+        var wTemp = wa.temperature !== undefined ? (Math.round(wa.temperature) + (wa.temperature_unit || '\u00B0')) : '';
+        weatherParts.push('<i class="mdi mdi-' + wMdi + '"></i><span>' + escapeHtml(wTemp + ' ' + formatWeatherCondLabel(w.state)) + '</span>');
       }
-      if (eSnap.batSoc !== null) {
-        dockHtml +=
-          '<div class="ambient-dock-card">' +
-            '<div class="ambient-dock-icon battery"><i class="mdi mdi-battery-charging-80"></i></div>' +
-            '<div><div class="ambient-dock-label">Battery</div><div class="ambient-dock-val">' + Math.round(eSnap.batSoc) + '%</div>' +
-            '<div class="ambient-dock-sub">' + escapeHtml(eSnap.batKw !== null && eSnap.batKw < -0.02 ? 'Charging' : (eSnap.batKw !== null && eSnap.batKw > 0.02 ? 'Discharging' : 'Standby')) + '</div></div>' +
-          '</div>';
+      if (indoorAvg !== null) {
+        weatherParts.push('<i class="mdi mdi-home-thermometer" style="color:#4ade80;"></i><span>Indoor ' + indoorAvg + '\u00B0</span>');
       }
-      if (eSnap.houseKw !== null) {
-        dockHtml +=
-          '<div class="ambient-dock-card">' +
-            '<div class="ambient-dock-icon house"><i class="mdi mdi-home-lightning-bolt"></i></div>' +
-            '<div><div class="ambient-dock-label">House Load</div><div class="ambient-dock-val">' + escapeHtml(formatPower(eSnap.houseKw)) + '</div>' +
-            (eSnap.houseKwh !== null ? '<div class="ambient-dock-sub">Today ' + escapeHtml(formatKwh(eSnap.houseKwh)) + '</div>' : '') + '</div>' +
-          '</div>';
-      }
-    }
+      var weatherRowHtml = weatherParts.length > 0
+        ? '<div class="ambient-weather-row">' + weatherParts.join('<span class="ambient-weather-sep">|</span>') + '</div>'
+        : '';
 
-    var allLights = getLightEntities();
-    var lOn = 0;
-    for (var li = 0; li < allLights.length; li++) { if (allLights[li].state === 'on') { lOn++; } }
-    dockHtml +=
-      '<div class="ambient-dock-card">' +
-        '<div class="ambient-dock-icon solar"><i class="mdi mdi-lightbulb-on"></i></div>' +
-        '<div><div class="ambient-dock-label">Lights</div><div class="ambient-dock-val">' + lOn + ' On</div><div class="ambient-dock-sub">' + allLights.length + ' total</div></div>' +
-      '</div>';
+      var dockHtml = '';
+      if (eSnap.hasEnergy) {
+        if (eSnap.solarKw !== null) {
+          dockHtml +=
+            '<div class="ambient-dock-card">' +
+              '<div class="ambient-dock-icon solar"><i class="mdi mdi-solar-power-variant"></i></div>' +
+              '<div><div class="ambient-dock-label">Solar</div><div class="ambient-dock-val">' + escapeHtml(formatPower(eSnap.solarKw)) + '</div>' +
+              (eSnap.solarKwh !== null ? '<div class="ambient-dock-sub">Today ' + escapeHtml(formatKwh(eSnap.solarKwh)) + '</div>' : '') + '</div>' +
+            '</div>';
+        }
+        if (eSnap.batSoc !== null) {
+          dockHtml +=
+            '<div class="ambient-dock-card">' +
+              '<div class="ambient-dock-icon battery"><i class="mdi mdi-battery-charging-80"></i></div>' +
+              '<div><div class="ambient-dock-label">Battery</div><div class="ambient-dock-val">' + Math.round(eSnap.batSoc) + '%</div>' +
+              '<div class="ambient-dock-sub">' + escapeHtml(eSnap.batKw !== null && eSnap.batKw < -0.02 ? 'Charging' : (eSnap.batKw !== null && eSnap.batKw > 0.02 ? 'Discharging' : 'Standby')) + '</div></div>' +
+            '</div>';
+        }
+        if (eSnap.houseKw !== null) {
+          dockHtml +=
+            '<div class="ambient-dock-card">' +
+              '<div class="ambient-dock-icon house"><i class="mdi mdi-home-lightning-bolt"></i></div>' +
+              '<div><div class="ambient-dock-label">House Load</div><div class="ambient-dock-val">' + escapeHtml(formatPower(eSnap.houseKw)) + '</div>' +
+              (eSnap.houseKwh !== null ? '<div class="ambient-dock-sub">Today ' + escapeHtml(formatKwh(eSnap.houseKwh)) + '</div>' : '') + '</div>' +
+            '</div>';
+        }
+      }
 
-    var allCovers = getCoverEntities();
-    var openDoors = 0;
-    for (var ci = 0; ci < allCovers.length; ci++) { if (allCovers[ci].state === 'open' || allCovers[ci].state === 'opening') { openDoors++; } }
-    if (openDoors > 0) {
+      var allLights = getLightEntities();
+      var lOn = 0;
+      for (var li = 0; li < allLights.length; li++) { if (allLights[li].state === 'on') { lOn++; } }
       dockHtml +=
-        '<div class="ambient-dock-card alert">' +
-          '<div class="ambient-dock-icon alert"><i class="mdi mdi-garage-alert"></i></div>' +
-          '<div><div class="ambient-dock-label">Alert</div><div class="ambient-dock-val">' + openDoors + ' Open</div><div class="ambient-dock-sub">Garage / Cover</div></div>' +
+        '<div class="ambient-dock-card">' +
+          '<div class="ambient-dock-icon solar"><i class="mdi mdi-lightbulb-on"></i></div>' +
+          '<div><div class="ambient-dock-label">Lights</div><div class="ambient-dock-val">' + lOn + ' On</div><div class="ambient-dock-sub">' + allLights.length + ' total</div></div>' +
         '</div>';
-    } else {
-      var nextEv = getNextCalendarSummary();
-      if (nextEv) {
+
+      var allCovers = getCoverEntities();
+      var openDoors = 0;
+      for (var ci = 0; ci < allCovers.length; ci++) { if (allCovers[ci].state === 'open' || allCovers[ci].state === 'opening') { openDoors++; } }
+      if (openDoors > 0) {
         dockHtml +=
-          '<div class="ambient-dock-card">' +
-            '<div class="ambient-dock-icon"><i class="mdi mdi-calendar-clock"></i></div>' +
-            '<div><div class="ambient-dock-label">Up Next</div><div class="ambient-dock-val" style="font-size:20px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(nextEv.title) + '</div><div class="ambient-dock-sub">' + escapeHtml(nextEv.calendar) + '</div></div>' +
+          '<div class="ambient-dock-card alert">' +
+            '<div class="ambient-dock-icon alert"><i class="mdi mdi-garage-alert"></i></div>' +
+            '<div><div class="ambient-dock-label">Alert</div><div class="ambient-dock-val">' + openDoors + ' Open</div><div class="ambient-dock-sub">Garage / Cover</div></div>' +
           '</div>';
+      } else {
+        var nextEv = getNextCalendarSummary();
+        if (nextEv) {
+          dockHtml +=
+            '<div class="ambient-dock-card">' +
+              '<div class="ambient-dock-icon"><i class="mdi mdi-calendar-clock"></i></div>' +
+              '<div><div class="ambient-dock-label">Up Next</div><div class="ambient-dock-val" style="font-size:20px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(nextEv.title) + '</div><div class="ambient-dock-sub">' + escapeHtml(nextEv.calendar) + '</div></div>' +
+            '</div>';
+        }
       }
+
+      bodyHtml =
+        '<div class="ambient-center">' +
+          '<div class="ambient-clock">' + escapeHtml(timeStr) + '</div>' +
+          '<div class="ambient-date">' + escapeHtml(dateStr) + '</div>' +
+          weatherRowHtml +
+        '</div>' +
+        '<div class="ambient-dock">' + dockHtml + '</div>';
+    } else if (slideId === 'energy') {
+      bodyHtml = '<div class="ambient-slide-body">' + buildAmbientEnergySlideHtml(now, eSnap) + '</div>';
+    } else if (slideId === 'weather') {
+      bodyHtml = '<div class="ambient-slide-body">' + buildAmbientWeatherSlideHtml(now, w, indoorAvg) + '</div>';
+    } else {
+      bodyHtml = '<div class="ambient-slide-body">' + buildAmbientHomeSlideHtml(now, fullDateStr) + '</div>';
     }
+
+    var dotsHtml = '<div class="ambient-dots">';
+    for (var s = 0; s < slides.length; s++) {
+      dotsHtml += '<span class="ambient-dot' + (s === safeIdx ? ' active' : '') + '" data-amb-slide="' + s + '" title="' + escapeHtml(slideNames[slides[s]] || '') + '"></span>';
+    }
+    dotsHtml += '</div>';
+
+    var rotSec = config.ambientSlideSec || 0;
+    var hintTxt = slides.length > 1
+      ? ('\u25C0 \u25B6 Switch view' + (rotSec > 0 ? (' \u00B7 Auto-rotates every ' + rotSec + 's') : '') + ' \u00B7 Press any other key to exit')
+      : 'Press any remote button or click anywhere to return';
 
     stage.innerHTML =
       '<div class="ambient-top">' +
-        '<div class="ambient-brand"><i class="mdi mdi-home-assistant"></i><span>Home Assistant</span></div>' +
-        '<div class="ambient-people">' + peopleHtml + '</div>' +
+        '<div class="ambient-brand">' +
+          '<i class="mdi mdi-home-assistant"></i><span>Home Assistant</span>' +
+          (slideId !== 'clock' ? '<span class="ambient-slide-pill">' + escapeHtml(slideNames[slideId] || '') + '</span>' : '') +
+        '</div>' +
+        '<div class="ambient-top-right">' +
+          '<div class="ambient-people">' + peopleHtml + '</div>' +
+          (slideId !== 'clock' ? '<div class="ambient-top-clock"><strong>' + escapeHtml(timeStr) + '</strong><span>' + escapeHtml(formatShortMonthDay(now)) + '</span></div>' : '') +
+        '</div>' +
       '</div>' +
-      '<div class="ambient-center">' +
-        '<div class="ambient-clock">' + escapeHtml(timeStr) + '</div>' +
-        '<div class="ambient-date">' + escapeHtml(dateStr) + '</div>' +
-        weatherRowHtml +
-      '</div>' +
-      '<div>' +
-        '<div class="ambient-dock">' + dockHtml + '</div>' +
-        '<div class="ambient-hint">Press any remote button or click anywhere to return</div>' +
+      bodyHtml +
+      '<div class="ambient-footer">' +
+        dotsHtml +
+        '<div class="ambient-hint">' + escapeHtml(hintTxt) + '</div>' +
       '</div>';
+
+    var dotEls = stage.querySelectorAll('.ambient-dot');
+    for (var di = 0; di < dotEls.length; di++) {
+      dotEls[di].onclick = function (ev) {
+        if (ev && ev.stopPropagation) { ev.stopPropagation(); }
+        ambientSlideIdx = parseInt(this.getAttribute('data-amb-slide'), 10) || 0;
+        renderAmbientMode();
+        applyAmbientPixelShift();
+        startAmbientRotateTimer();
+      };
+    }
   }
 
   function applyAmbientPixelShift() {
@@ -4506,19 +4974,51 @@
     stage.style.transform = 'translate3d(' + xy[0] + 'px, ' + xy[1] + 'px, 0)';
   }
 
+  function startAmbientRotateTimer() {
+    if (ambientRotateTimer) {
+      clearInterval(ambientRotateTimer);
+      ambientRotateTimer = null;
+    }
+    var sec = config.ambientSlideSec || 0;
+    if (!ambientActive || sec <= 0) { return; }
+    ambientRotateTimer = setInterval(function () {
+      if (!ambientActive) { return; }
+      ambientSlideIdx++;
+      renderAmbientMode();
+      applyAmbientPixelShift();
+    }, sec * 1000);
+  }
+
+  function stepAmbientSlide(delta) {
+    if (!ambientActive) { return; }
+    var eSnap = getEnergySnapshot();
+    var w = getPrimaryWeatherEntity();
+    var slides = getAmbientSlides(eSnap, w);
+    ambientSlideIdx = ((ambientSlideIdx + delta) % slides.length + slides.length) % slides.length;
+    renderAmbientMode();
+    applyAmbientPixelShift();
+    startAmbientRotateTimer();
+  }
+
   function openAmbientMode() {
     if (ambientActive) { return; }
     if (activeCameraIndex !== -1 || exitModalOpen || showConnectWizard) { return; }
     ambientPrevFocusId = TVNav.getCurrentFocusId();
     ambientActive = true;
+    ambientSlideIdx = 0;
     stopCameraPolling();
     ensureEnergyDayStats(false);
+    ensureEnergyHistoryStats(false);
+    ensureCalendarMonthEvents();
+    var w = getPrimaryWeatherEntity();
+    if (w) { ensureWeatherForecast(w.entity_id, false); }
     var ov = document.getElementById('ambient-overlay');
-    if (ov) { ov.className = 'ambient-overlay'; }
+    if (ov) { ov.className = 'ambient-overlay slide-0'; }
     renderAmbientMode();
     applyAmbientPixelShift();
     if (ambientShiftTimer) { clearInterval(ambientShiftTimer); }
     ambientShiftTimer = setInterval(applyAmbientPixelShift, 60000);
+    startAmbientRotateTimer();
   }
 
   function closeAmbientMode() {
@@ -4527,6 +5027,10 @@
     if (ambientShiftTimer) {
       clearInterval(ambientShiftTimer);
       ambientShiftTimer = null;
+    }
+    if (ambientRotateTimer) {
+      clearInterval(ambientRotateTimer);
+      ambientRotateTimer = null;
     }
     var ov = document.getElementById('ambient-overlay');
     if (ov) { ov.className = 'ambient-overlay hidden'; }
@@ -5131,8 +5635,87 @@
     );
   }
 
+  function ensureEnergyHistoryStats(force, onDone) {
+    if (!client || !client.connected || typeof client.getEnergySameDayHistory !== 'function') {
+      if (onDone) { onDone(); }
+      return;
+    }
+    var nowMs = new Date().getTime();
+    if (!force && energyHistoryFetchedAt && (nowMs - energyHistoryFetchedAt) < 3600000) {
+      if (onDone) { onDone(); }
+      return;
+    }
+    if (energyHistoryFetching) {
+      if (onDone) { onDone(); }
+      return;
+    }
+
+    var cfg = discoverEnergyConfig();
+    var rawIds = [].concat(cfg.solarStats || [], cfg.gridInStats || [], cfg.gridOutStats || []);
+    var seen = {};
+    var uniqueIds = [];
+    for (var i = 0; i < rawIds.length; i++) {
+      if (rawIds[i] && !seen[rawIds[i]]) {
+        seen[rawIds[i]] = true;
+        uniqueIds.push(rawIds[i]);
+      }
+    }
+    if (uniqueIds.length === 0) {
+      if (onDone) { onDone(); }
+      return;
+    }
+
+    function sumFromStats(statsObj, ids) {
+      var total = 0;
+      if (!statsObj || !ids) { return 0; }
+      for (var k = 0; k < ids.length; k++) {
+        var arr = statsObj[ids[k]];
+        if (!arr || !arr.length) { continue; }
+        for (var j = 0; j < arr.length; j++) {
+          var v = parseFloat(arr[j].change);
+          if (!isNaN(v) && v > 0) { total += v; }
+        }
+      }
+      return total;
+    }
+
+    energyHistoryFetching = true;
+    client.getEnergySameDayHistory(uniqueIds, 5, function (err, list) {
+      energyHistoryFetching = false;
+      if (!err && list && list.length) {
+        var parsed = [];
+        for (var r = 0; r < list.length; r++) {
+          var s = sumFromStats(list[r].stats, cfg.solarStats);
+          var gi = sumFromStats(list[r].stats, cfg.gridInStats);
+          var go = sumFromStats(list[r].stats, cfg.gridOutStats);
+          if ((s + gi + go) > 0.05) {
+            parsed.push({
+              year: list[r].year,
+              solar: s,
+              gridIn: gi,
+              gridOut: go,
+              net: go - gi
+            });
+          }
+        }
+        parsed.sort(function (a, b) { return b.year - a.year; });
+        energyHistoryCache = parsed;
+        energyHistoryFetchedAt = new Date().getTime();
+        if (initialBootDone) {
+          if (ambientActive) {
+            renderAmbientMode();
+          } else if (activeTab === 'home' || activeTab === 'energy') {
+            renderCurrentTab(true);
+          }
+        }
+      }
+      if (onDone) { onDone(); }
+    });
+  }
+
   function renderEnergyTab(titleEl, subEl, actionsEl, bodyEl) {
     ensureEnergyDayStats(false);
+    ensureEnergyHistoryStats(false);
     var snap = getEnergySnapshot();
 
     titleEl.textContent = 'Energy';
@@ -5143,7 +5726,8 @@
     actionsEl.innerHTML = '<button id="energy-refresh-btn" class="btn btn-dark focusable" data-focus-id="energy-refresh">Refresh Totals</button>';
     document.getElementById('energy-refresh-btn').onclick = function () {
       ensureEnergyDayStats(true);
-      showToast('Refreshing daily energy totals...');
+      ensureEnergyHistoryStats(true);
+      showToast('Refreshing energy totals & past years...');
     };
 
     if (!snap.hasEnergy) {
@@ -5283,7 +5867,8 @@
           barsHtml +
           utilHtml +
         '</div>' +
-      '</div>';
+      '</div>' +
+      buildEnergyPastYearsSectionHtml(snap, new Date(), false);
 
     bodyEl.innerHTML = html;
 
@@ -7119,7 +7704,17 @@
             '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 15 ? ' active' : '') + '" data-focus-id="cfg-amb-15" data-amb-min="15">15 min</button>' +
             '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 30 ? ' active' : '') + '" data-focus-id="cfg-amb-30" data-amb-min="30">30 min</button>' +
           '</div>' +
-          '<div class="form-help">Automatically switch to the Ambient clock, weather &amp; energy display after inactivity.</div>' +
+          '<div class="form-help">Automatically switch to the Ambient wall display after inactivity.</div>' +
+        '</div>' +
+        '<div class="form-group">' +
+          '<label class="form-label">Ambient Slide Rotation (Burn-In Protection)</label>' +
+          '<div class="level-row">' +
+            '<button class="level-btn ambient-rot-opt focusable' + (config.ambientSlideSec === 0 ? ' active' : '') + '" data-focus-id="cfg-rot-0" data-amb-sec="0">Off</button>' +
+            '<button class="level-btn ambient-rot-opt focusable' + (config.ambientSlideSec === 7 ? ' active' : '') + '" data-focus-id="cfg-rot-7" data-amb-sec="7">7 sec</button>' +
+            '<button class="level-btn ambient-rot-opt focusable' + (config.ambientSlideSec === 10 ? ' active' : '') + '" data-focus-id="cfg-rot-10" data-amb-sec="10">10 sec</button>' +
+            '<button class="level-btn ambient-rot-opt focusable' + (config.ambientSlideSec === 15 ? ' active' : '') + '" data-focus-id="cfg-rot-15" data-amb-sec="15">15 sec</button>' +
+          '</div>' +
+          '<div class="form-help">Cycles Ambient Mode across Clock, Energy &amp; Past Years, Weather &amp; Sky, and Home Pulse to protect OLED screens and show more info at a glance.</div>' +
         '</div>' +
         '<div class="form-actions" style="margin-bottom:18px;">' +
           '<button id="cfg-save-btn" class="btn btn-primary focusable" data-focus-id="cfg-save">Save Preferences</button>' +
@@ -7171,7 +7766,9 @@
           authMethod: 'oauth',
           go2rtcUrl: config.go2rtcUrl,
           defaultArea: config.defaultArea,
-          cameraRefreshMs: config.cameraRefreshMs
+          cameraRefreshMs: config.cameraRefreshMs,
+          ambientIdleMin: config.ambientIdleMin || 0,
+          ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
         });
         showConnectWizard = true;
         setConnStatus('unconfigured', 'Signed out');
@@ -7359,6 +7956,17 @@
       };
     }
 
+    var rotOpts = bodyEl.querySelectorAll('.ambient-rot-opt');
+    for (var ro = 0; ro < rotOpts.length; ro++) {
+      rotOpts[ro].onclick = function () {
+        var secs = parseInt(this.getAttribute('data-amb-sec'), 10) || 0;
+        config.ambientSlideSec = secs;
+        saveConfig(config);
+        showToast(secs > 0 ? ('Ambient slide rotation: every ' + secs + 's') : 'Ambient slide rotation off');
+        renderCurrentTab(true);
+      };
+    }
+
     document.getElementById('cfg-save-btn').onclick = function () {
       var g2 = document.getElementById('cfg-go2rtc').value.trim().replace(/\/+$/, '');
       var ref = parseInt(document.getElementById('cfg-refresh').value, 10) || 12000;
@@ -7376,7 +7984,8 @@
         go2rtcUrl: g2,
         defaultArea: config.defaultArea,
         cameraRefreshMs: Math.max(5000, ref),
-        ambientIdleMin: config.ambientIdleMin || 0
+        ambientIdleMin: config.ambientIdleMin || 0,
+        ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
       });
       showToast('Preferences saved');
     };
@@ -7412,7 +8021,9 @@
           authMethod: 'token',
           go2rtcUrl: g2,
           defaultArea: config.defaultArea,
-          cameraRefreshMs: Math.max(5000, ref)
+          cameraRefreshMs: Math.max(5000, ref),
+          ambientIdleMin: config.ambientIdleMin || 0,
+          ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
         });
         showToast('Connected with access token');
         startClient();
@@ -7627,8 +8238,8 @@
     var w = getPrimaryWeatherEntity();
 
     var revealed = false;
-    var remaining = 4;
-    var maxTimer = setTimeout(finishReveal, 2200);
+    var remaining = 5;
+    var maxTimer = setTimeout(finishReveal, 2500);
 
     function finishReveal() {
       if (revealed) { return; }
@@ -7646,6 +8257,7 @@
     }
 
     ensureEnergyDayStats(false, tick);
+    ensureEnergyHistoryStats(false, tick);
     ensure24hSparklineStats(eSnap.cfg, tick);
     if (w) { ensureWeatherForecast(w.entity_id, false, tick); } else { tick(); }
     ensureCalendarMonthEvents(tick);
@@ -7653,6 +8265,12 @@
 
   function startClient() {
     if (client) { client.disconnect(); }
+    energyDayStatsCache = {};
+    energyStatsFetchedAt = 0;
+    energyStatsFetching = false;
+    energyHistoryCache = [];
+    energyHistoryFetchedAt = 0;
+    energyHistoryFetching = false;
     var ClientCtor = (demoMode && global.DemoHAClient) ? global.DemoHAClient : HAClient;
     client = new ClientCtor({
       haUrl: config.haUrl,
@@ -7756,6 +8374,15 @@
       if (ambientActive) {
         e.preventDefault();
         e.stopPropagation();
+        var kc = e.keyCode || e.which;
+        if (kc === 37) {
+          stepAmbientSlide(-1);
+          return;
+        }
+        if (kc === 39) {
+          stepAmbientSlide(1);
+          return;
+        }
         closeAmbientMode();
         return;
       }

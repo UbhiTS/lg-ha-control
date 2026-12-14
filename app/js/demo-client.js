@@ -434,6 +434,29 @@
     if (cb) { cb(null, mock); }
   };
 
+  DemoHAClient.prototype.getEnergySameDayHistory = function (statIds, yearsBack, cb) {
+    var curY = new Date().getFullYear();
+    var rows = [
+      { year: curY - 1, solar: 21.4, exp: 7.2, imp: 11.8 },
+      { year: curY - 2, solar: 18.6, exp: 5.4, imp: 14.2 },
+      { year: curY - 3, solar: 26.1, exp: 11.0, imp: 6.3 },
+      { year: curY - 4, solar: 22.9, exp: 8.5, imp: 9.1 }
+    ];
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      out.push({
+        year: r.year,
+        stats: {
+          'sensor.demo_energy_solar_export': [{ change: r.solar }],
+          'sensor.demo_energy_grid_export': [{ change: r.exp }],
+          'sensor.demo_energy_grid_import': [{ change: r.imp }]
+        }
+      });
+    }
+    if (cb) { cb(null, out); }
+  };
+
   DemoHAClient.prototype.getWeatherForecasts = function (entityId, cb) {
     var now = new Date();
     var hourly = [];

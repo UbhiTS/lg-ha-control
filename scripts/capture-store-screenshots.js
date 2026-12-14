@@ -119,11 +119,11 @@ server.listen(0, '127.0.0.1', async function () {
       expression: `(function(){
         var box = document.getElementById('qr-code-box');
         if (box && typeof qrcode === 'function') {
-          var qr = qrcode(0, 'M'); qr.addData('http://192.168.1.33:8765/pair?s=sample'); qr.make();
+          var qr = qrcode(0, 'M'); qr.addData('http://192.168.1.100:8765/pair?s=sample'); qr.make();
           box.innerHTML = qr.createImgTag(5, 2);
         }
         var u = document.getElementById('qr-url-text');
-        if (u) { u.textContent = 'http://192.168.1.33:8765'; u.className = 'qr-url'; }
+        if (u) { u.textContent = 'http://192.168.1.100:8765'; u.className = 'qr-url'; }
         var st = document.getElementById('qr-status-text');
         if (st) { st.textContent = 'Scan with your phone camera, then sign in to Home Assistant'; }
       })()`
