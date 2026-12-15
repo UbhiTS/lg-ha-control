@@ -148,7 +148,8 @@
       go2rtcUrl: (saved.go2rtcUrl !== undefined ? saved.go2rtcUrl : (def.go2rtcUrl || '')).replace(/\/+$/, ''),
       defaultArea: (saved.defaultArea || def.defaultArea || 'living room').toLowerCase(),
       cameraRefreshMs: parseInt(saved.cameraRefreshMs || def.cameraRefreshMs || 12000, 10),
-      ambientIdleMin: parseInt(saved.ambientIdleMin || 0, 10) || 0,
+      ambientIdleEnabled: saved.ambientIdleEnabled !== undefined ? !!saved.ambientIdleEnabled : true,
+      ambientIdleMin: (saved.ambientIdleMin && parseInt(saved.ambientIdleMin, 10) > 0) ? parseInt(saved.ambientIdleMin, 10) : 5,
       ambientSlideSec: saved.ambientSlideSec !== undefined ? (parseInt(saved.ambientSlideSec, 10) || 0) : 10
     };
   }
@@ -6108,10 +6109,15 @@
       clearTimeout(ambientIdleTimer);
       ambientIdleTimer = null;
     }
-    if (!config.ambientIdleMin || config.ambientIdleMin <= 0 || ambientActive) { return; }
+    if (!config.ambientIdleEnabled || !config.ambientIdleMin || config.ambientIdleMin <= 0 || ambientActive) { return; }
     ambientIdleTimer = setTimeout(function () {
-      if (!document.hidden && activeCameraIndex === -1 && !activeModalEntityId && !exitModalOpen && !reorderMode && !sidebarReorderMode && activeTab !== 'settings') {
+      ambientIdleTimer = null;
+      if (!config.ambientIdleEnabled || ambientActive) { return; }
+      if (!document.hidden && activeCameraIndex === -1 && !activeModalEntityId && !exitModalOpen && !reorderMode && !sidebarReorderMode && !roomReorderMode && activeTab !== 'settings') {
         openAmbientMode();
+      } else {
+        // Defer cleanly while a modal, camera stream, reorder mode, or Settings tab is open
+        resetAmbientIdleTimer();
       }
     }, config.ambientIdleMin * 60000);
   }
@@ -8600,7 +8606,10 @@
       authMethod: 'oauth',
       go2rtcUrl: (result.go2rtcUrl !== undefined && result.go2rtcUrl !== '') ? result.go2rtcUrl.replace(/\/+$/, '') : config.go2rtcUrl,
       defaultArea: config.defaultArea,
-      cameraRefreshMs: config.cameraRefreshMs
+      cameraRefreshMs: config.cameraRefreshMs,
+      ambientIdleEnabled: config.ambientIdleEnabled !== false,
+      ambientIdleMin: config.ambientIdleMin || 5,
+      ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
     };
     saveConfig(nextCfg);
     showConnectWizard = false;
@@ -8869,14 +8878,24 @@
           '<input id="cfg-refresh" class="form-input focusable" data-focus-id="cfg-refresh" type="text" value="' + escapeHtml(config.cameraRefreshMs) + '">' +
         '</div>' +
         '<div class="form-group">' +
-          '<label class="form-label">Ambient Mode Auto-Start (Idle Timer)</label>' +
+          '<label class="form-label">Auto-Ambient Mode on Idle</label>' +
           '<div class="level-row">' +
-            '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 0 ? ' active' : '') + '" data-focus-id="cfg-amb-0" data-amb-min="0">Off</button>' +
+            '<button class="level-btn ambient-idle-toggle focusable' + (config.ambientIdleEnabled ? ' active' : '') + '" data-focus-id="cfg-amb-on" data-amb-en="1">On</button>' +
+            '<button class="level-btn ambient-idle-toggle focusable' + (!config.ambientIdleEnabled ? ' active' : '') + '" data-focus-id="cfg-amb-off" data-amb-en="0">Off</button>' +
+          '</div>' +
+          '<div class="form-help">Automatically switch to the Ambient wall display when the app is idle (default: On, 5 minutes).</div>' +
+        '</div>' +
+        '<div class="form-group"' + (config.ambientIdleEnabled ? '' : ' style="opacity:0.48;"') + '>' +
+          '<label class="form-label">Idle Timeout Interval</label>' +
+          '<div class="level-row">' +
+            '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 1 ? ' active' : '') + '" data-focus-id="cfg-amb-1" data-amb-min="1">1 min</button>' +
+            '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 2 ? ' active' : '') + '" data-focus-id="cfg-amb-2" data-amb-min="2">2 min</button>' +
             '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 5 ? ' active' : '') + '" data-focus-id="cfg-amb-5" data-amb-min="5">5 min</button>' +
+            '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 10 ? ' active' : '') + '" data-focus-id="cfg-amb-10" data-amb-min="10">10 min</button>' +
             '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 15 ? ' active' : '') + '" data-focus-id="cfg-amb-15" data-amb-min="15">15 min</button>' +
             '<button class="level-btn ambient-idle-opt focusable' + (config.ambientIdleMin === 30 ? ' active' : '') + '" data-focus-id="cfg-amb-30" data-amb-min="30">30 min</button>' +
           '</div>' +
-          '<div class="form-help">Automatically switch to the Ambient wall display after inactivity.</div>' +
+          '<div class="form-help">Minutes of inactivity before Ambient Mode starts automatically.</div>' +
         '</div>' +
         '<div class="form-group">' +
           '<label class="form-label">Ambient Slide Rotation (Burn-In Protection)</label>' +
@@ -8886,7 +8905,7 @@
             '<button class="level-btn ambient-rot-opt focusable' + (config.ambientSlideSec === 10 ? ' active' : '') + '" data-focus-id="cfg-rot-10" data-amb-sec="10">10 sec</button>' +
             '<button class="level-btn ambient-rot-opt focusable' + (config.ambientSlideSec === 15 ? ' active' : '') + '" data-focus-id="cfg-rot-15" data-amb-sec="15">15 sec</button>' +
           '</div>' +
-          '<div class="form-help">Cycles Ambient Mode across Clock, Energy &amp; Past Years, Weather &amp; Sky, and Home Pulse to protect OLED screens and show more info at a glance.</div>' +
+          '<div class="form-help">Cycles Ambient Mode across Clock, Energy &amp; Past Years, Weather &amp; Sky, and Calendar to protect OLED screens and show more info at a glance.</div>' +
         '</div>' +
         '<div class="form-actions" style="margin-bottom:18px;">' +
           '<button id="cfg-save-btn" class="btn btn-primary focusable" data-focus-id="cfg-save">Save Preferences</button>' +
@@ -8939,7 +8958,8 @@
           go2rtcUrl: config.go2rtcUrl,
           defaultArea: config.defaultArea,
           cameraRefreshMs: config.cameraRefreshMs,
-          ambientIdleMin: config.ambientIdleMin || 0,
+          ambientIdleEnabled: config.ambientIdleEnabled !== false,
+          ambientIdleMin: config.ambientIdleMin || 5,
           ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
         });
         showConnectWizard = true;
@@ -9116,14 +9136,30 @@
       stopPairingSession();
     }
 
+    var ambToggles = bodyEl.querySelectorAll('.ambient-idle-toggle');
+    for (var at = 0; at < ambToggles.length; at++) {
+      ambToggles[at].onclick = function () {
+        var enabled = this.getAttribute('data-amb-en') === '1';
+        config.ambientIdleEnabled = enabled;
+        if (enabled && (!config.ambientIdleMin || config.ambientIdleMin <= 0)) {
+          config.ambientIdleMin = 5;
+        }
+        saveConfig(config);
+        resetAmbientIdleTimer();
+        showToast(enabled ? ('Auto-Ambient on idle: On (' + config.ambientIdleMin + ' min)') : 'Auto-Ambient on idle: Off');
+        renderCurrentTab(true);
+      };
+    }
+
     var ambOpts = bodyEl.querySelectorAll('.ambient-idle-opt');
     for (var ao = 0; ao < ambOpts.length; ao++) {
       ambOpts[ao].onclick = function () {
-        var mins = parseInt(this.getAttribute('data-amb-min'), 10) || 0;
+        var mins = parseInt(this.getAttribute('data-amb-min'), 10) || 5;
         config.ambientIdleMin = mins;
+        config.ambientIdleEnabled = true;
         saveConfig(config);
         resetAmbientIdleTimer();
-        showToast(mins > 0 ? ('Ambient auto-start: ' + mins + ' min') : 'Ambient auto-start disabled');
+        showToast('Ambient idle timeout: ' + mins + ' min');
         renderCurrentTab(true);
       };
     }
@@ -9156,7 +9192,8 @@
         go2rtcUrl: g2,
         defaultArea: config.defaultArea,
         cameraRefreshMs: Math.max(5000, ref),
-        ambientIdleMin: config.ambientIdleMin || 0,
+        ambientIdleEnabled: config.ambientIdleEnabled !== false,
+        ambientIdleMin: config.ambientIdleMin || 5,
         ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
       });
       showToast('Preferences saved');
@@ -9194,7 +9231,8 @@
           go2rtcUrl: g2,
           defaultArea: config.defaultArea,
           cameraRefreshMs: Math.max(5000, ref),
-          ambientIdleMin: config.ambientIdleMin || 0,
+          ambientIdleEnabled: config.ambientIdleEnabled !== false,
+          ambientIdleMin: config.ambientIdleMin || 5,
           ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
         });
         showToast('Connected with access token');
@@ -9577,12 +9615,31 @@
         }
         return;
       }
+      if (kc === 1536 || kc === 1537 || kc === 0 || kc === 229) {
+        return;
+      }
       resetAmbientIdleTimer();
     }, true);
 
-    document.addEventListener('mousemove', function () {
-      if (!ambientActive) { resetAmbientIdleTimer(); }
+    var lastIdleMouseX = -1;
+    var lastIdleMouseY = -1;
+    document.addEventListener('mousemove', function (e) {
+      if (ambientActive) { return; }
+      if (Math.abs(e.clientX - lastIdleMouseX) > 4 || Math.abs(e.clientY - lastIdleMouseY) > 4) {
+        lastIdleMouseX = e.clientX;
+        lastIdleMouseY = e.clientY;
+        resetAmbientIdleTimer();
+      }
     }, false);
+    document.addEventListener('mousedown', function () {
+      if (!ambientActive) { resetAmbientIdleTimer(); }
+    }, true);
+    document.addEventListener('wheel', function () {
+      if (!ambientActive) { resetAmbientIdleTimer(); }
+    }, true);
+    document.addEventListener('touchstart', function () {
+      if (!ambientActive) { resetAmbientIdleTimer(); }
+    }, true);
 
     resetAmbientIdleTimer();
 
