@@ -94,4 +94,4 @@ ares-launch  -d <tv-device-name> com.ubhits.hacontrol
 
 ## Privacy
 
-See [PRIVACY.md](PRIVACY.md). All traffic stays strictly on your local network between your LG TV and your own Home Assistant server—no third-party cloud servers, analytics, or tracking.
+See [PRIVACY.md](PRIVACY.md). No analytics, tracking, or developer servers. The app only connects to the endpoints you configure: your Home Assistant URL (local or remote), an optional `go2rtc` stream URL, and, during QR sign-in, your phone talking to a pairing page served by the TV on your LAN.
