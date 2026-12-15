@@ -45,13 +45,33 @@ jobs:
       - name: Validate pure ES5 & build clean generic IPK
         run: node scripts/build-store-ipk.js
 
-      - name: Generate SHA-256 checksum
+      - name: Generate SHA-256 checksum & Homebrew Channel manifest
         working-directory: dist/store
         run: |
           IPK="${{ steps.meta.outputs.ipk_name }}"
+          APP_ID="${{ steps.meta.outputs.app_id }}"
+          VERSION="${{ steps.meta.outputs.version }}"
           test -f "$IPK"
           sha256sum "$IPK" > "${IPK}.sha256"
           cat "${IPK}.sha256"
+          SHA256=$(awk '{print $1}' "${IPK}.sha256")
+          cat <<EOF > "${APP_ID}.manifest.json"
+          {
+            "id": "${APP_ID}",
+            "version": "${VERSION}",
+            "type": "web",
+            "title": "Home Assistant",
+            "appDescription": "Smart home dashboard & ambient wall display for any Home Assistant server",
+            "iconUri": "https://raw.githubusercontent.com/UbhiTS/lg-ha-control/main/store-assets/store-icon-400x400.png",
+            "sourceUrl": "https://github.com/UbhiTS/lg-ha-control",
+            "rootRequired": false,
+            "ipkUrl": "${IPK}",
+            "ipkHash": {
+              "sha256": "${SHA256}"
+            }
+          }
+          EOF
+          cat "${APP_ID}.manifest.json"
 
       - name: Upload IPK build artifact
         uses: actions/upload-artifact@v4
@@ -60,6 +80,7 @@ jobs:
           path: |
             dist/store/${{ steps.meta.outputs.ipk_name }}
             dist/store/${{ steps.meta.outputs.ipk_name }}.sha256
+            dist/store/${{ steps.meta.outputs.app_id }}.manifest.json
           retention-days: 90
 
       - name: Create or update GitHub Release
@@ -69,15 +90,16 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
           IPK_PATH: dist/store/${{ steps.meta.outputs.ipk_name }}
           SHA_PATH: dist/store/${{ steps.meta.outputs.ipk_name }}.sha256
+          MANIFEST_PATH: dist/store/${{ steps.meta.outputs.app_id }}.manifest.json
         run: |
           COMMIT_MSG=$(git log -1 --pretty=%s)
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Updating existing release $TAG..."
-            gh release upload "$TAG" "$IPK_PATH" "$SHA_PATH" --clobber
+            gh release upload "$TAG" "$IPK_PATH" "$SHA_PATH" "$MANIFEST_PATH" --clobber
             gh release edit "$TAG" --notes "Latest build for **v${VERSION}** (commit \`${GITHUB_SHA::7}\`): ${COMMIT_MSG}"
           else
             echo "Creating new release $TAG..."
-            gh release create "$TAG" "$IPK_PATH" "$SHA_PATH" \
+            gh release create "$TAG" "$IPK_PATH" "$SHA_PATH" "$MANIFEST_PATH" \
               --title "Home Assistant for LG webOS ${TAG}" \
               --generate-notes
           fi
