@@ -1,13 +1,16 @@
 {
   "name": "lg-ha-control",
-  "version": "1.0.0",
+  "version": "2.8.3",
   "description": "Standalone LG webOS 3.5+ Home Assistant TV Control App",
   "private": true,
   "scripts": {
+    "check": "node scripts/check-es5.js",
     "icons": "node scripts/generate-icons.js",
-    "package": "ares-package app -o dist",
-    "deploy": "ares-install -d livingroom dist/com.ubhits.hacontrol_1.0.0_all.ipk",
-    "launch": "ares-launch -d livingroom com.ubhits.hacontrol",
+    "package": "ares-package app service -o dist",
+    "package:store": "node scripts/build-store-ipk.js",
+    "deploy:root": "node scripts/deploy-root.js --device living-room-root",
+    "launch:root": "ares-launch -d living-room-root com.ubhits.hacontrol",
+    "inspect:root": "ares-inspect -d living-room-root -a com.ubhits.hacontrol --open",
     "preview": "node scripts/dev-server.js"
   },
   "devDependencies": {
