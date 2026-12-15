@@ -59,11 +59,11 @@ const cleanConfig =
   '};\n';
 fs.writeFileSync(path.join(stageApp, 'config.js'), cleanConfig, 'utf8');
 
-// 3. Package via ares-package
+// 3. Package via ares-package (--no-minify preserves strict ES5 bracket notation like ["class"] for webOS 3.5 analyzers)
 console.log('[3/4] Running ares-package...');
 const isWin = process.platform === 'win32';
 const aresCmd = isWin ? 'ares-package.cmd' : 'ares-package';
-execFileSync(aresCmd, [stageApp, stageSvc, '-o', stageOut], { stdio: 'inherit', shell: isWin });
+execFileSync(aresCmd, ['--no-minify', stageApp, stageSvc, '-o', stageOut], { stdio: 'inherit', shell: isWin });
 
 // 4. Copy generated .ipk into dist/store/
 fs.mkdirSync(outDir, { recursive: true });
