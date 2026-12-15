@@ -1,114 +1,147 @@
-// Pure Node.js PNG icon generator (zero dependencies)
-// Generates 80x80 icon.png and 130x130 largeIcon.png for LG webOS
+'use strict';
+/**
+ * Generates crisp, anti-aliased flat-background LG webOS app icons (ZERO gradients — LG QA compliant).
+ * All icons share exact solid #0F172A background matching appinfo.json iconColor/bgColor and Seller Lounge Tile Color.
+ * Outputs:
+ *   app/icon-v8.png & app/icon.png (80x80)
+ *   app/largeIcon-v8.png & app/largeIcon.png (130x130)
+ *   store-assets/store-icon-400x400.png (400x400)
+ */
+const { spawn } = require('child_process');
+const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const zlib = require('zlib');
 
-function crc32(buf) {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) {
-    c ^= buf[i];
-    for (let k = 0; k < 8; k++) {
-      c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+const rootDir = path.resolve(__dirname, '..');
+const edgeBin = [
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe'
+].find(p => fs.existsSync(p));
+if (!edgeBin) { console.error('Edge not found'); process.exit(1); }
+
+const BG_HEX = '#0F172A';
+
+function buildIconHtml(size, withLabel) {
+  // Crisp Home Assistant house emblem on 100% solid flat #0F172A background (ZERO gradients, generous safe margins)
+  const iconBox = withLabel ? Math.round(size * 0.48) : Math.round(size * 0.64);
+  const fontSize = Math.round(size * 0.082);
+  const labelGap = Math.round(size * 0.06);
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: ${size}px;
+    height: ${size}px;
+    overflow: hidden;
+    background: ${BG_HEX};
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .lbl {
+    margin-top: ${labelGap}px;
+    color: #FFFFFF;
+    font-size: ${fontSize}px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.1;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+  <svg viewBox="0 0 240 240" width="${iconBox}" height="${iconBox}" xmlns="http://www.w3.org/2000/svg">
+    <path d="M120 20 L216 106 C220 110 222 115 222 121 L222 204 C222 214 214 222 204 222 L36 222 C26 222 18 214 18 204 L18 121 C18 115 20 110 24 106 Z" fill="#18BCF2"/>
+    <rect x="112" y="102" width="16" height="120" fill="#FFFFFF"/>
+    <circle cx="120" cy="96" r="19" fill="#FFFFFF"/>
+    <path d="M120 222 L72 174 L83 163 L120 200 Z" fill="#FFFFFF"/>
+    <circle cx="72" cy="166" r="19" fill="#FFFFFF"/>
+    <path d="M120 198 L168 150 L157 139 L120 176 Z" fill="#FFFFFF"/>
+    <circle cx="168" cy="142" r="19" fill="#FFFFFF"/>
+  </svg>
+  ${withLabel ? '<div class="lbl">Home Assistant</div>' : ''}
+</body>
+</html>`;
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function getJson(url) {
+  return new Promise((res, rej) => http.get(url, r => {
+    let b = ''; r.on('data', d => b += d); r.on('end', () => res(JSON.parse(b)));
+  }).on('error', rej));
+}
+
+(async () => {
+  const port = 9255;
+  const userDataDir = path.join(require('os').tmpdir(), 'lg-ha-icon-gen');
+  const proc = spawn(edgeBin, [
+    '--headless=new', '--disable-gpu', '--window-size=600,600',
+    `--remote-debugging-port=${port}`, `--user-data-dir=${userDataDir}`, 'about:blank'
+  ], { stdio: 'ignore' });
+
+  let target = null;
+  for (let i = 0; i < 30; i++) {
+    try {
+      const list = await getJson(`http://127.0.0.1:${port}/json`);
+      target = list.find(t => t.type === 'page');
+      if (target) break;
+    } catch (_) {}
+    await sleep(250);
+  }
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise(r => ws.onopen = r);
+  let cid = 1;
+  const pending = {};
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending[m.id]) { pending[m.id](m); delete pending[m.id]; }
+  };
+  function send(method, params) {
+    return new Promise(res => {
+      const id = cid++;
+      pending[id] = res;
+      ws.send(JSON.stringify({ id, method, params: params || {} }));
+    });
+  }
+
+  async function renderPng(size, withLabel, outPaths) {
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: size, height: size, deviceScaleFactor: 1, mobile: false
+    });
+    const html = buildIconHtml(size, withLabel);
+    await send('Page.navigate', { url: 'data:text/html;charset=utf-8,' + encodeURIComponent(html) });
+    await sleep(250);
+    const shot = await send('Page.captureScreenshot', {
+      format: 'png',
+      clip: { x: 0, y: 0, width: size, height: size, scale: 1 }
+    });
+    const buf = Buffer.from(shot.result.data, 'base64');
+    for (const p of outPaths) {
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, buf);
+      console.log(`Saved ${p} (${size}x${size}, ${buf.length} bytes)`);
     }
   }
-  return (c ^ 0xffffffff) >>> 0;
-}
 
-function makeChunk(type, data) {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length, 0);
-  const t = Buffer.from(type, 'ascii');
-  const body = Buffer.concat([t, data]);
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(body), 0);
-  return Buffer.concat([len, body, crc]);
-}
-
-function encodePNG(width, height, rgba) {
-  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-
-  const stride = width * 4;
-  const raw = Buffer.alloc((stride + 1) * height);
-  for (let y = 0; y < height; y++) {
-    raw[y * (stride + 1)] = 0;
-    rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
-  }
-  const idat = zlib.deflateSync(raw, { level: 9 });
-
-  return Buffer.concat([
-    sig,
-    makeChunk('IHDR', ihdr),
-    makeChunk('IDAT', idat),
-    makeChunk('IEND', Buffer.alloc(0))
+  await renderPng(80, false, [
+    path.join(rootDir, 'app', 'icon-v8.png'),
+    path.join(rootDir, 'app', 'icon.png')
   ]);
-}
+  await renderPng(130, true, [
+    path.join(rootDir, 'app', 'largeIcon-v8.png'),
+    path.join(rootDir, 'app', 'largeIcon.png')
+  ]);
+  await renderPng(400, true, [
+    path.join(rootDir, 'store-assets', 'store-icon-400x400.png')
+  ]);
 
-function drawIcon(size) {
-  const buf = Buffer.alloc(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const nx = (x + 0.5) / size; // 0..1
-      const ny = (y + 0.5) / size; // 0..1
-
-      // Background gradient: deep slate to sky blue accent
-      let r = Math.round(14 + ny * 12);
-      let g = Math.round(28 + ny * 38);
-      let b = Math.round(52 + ny * 56);
-      let a = 255;
-
-      // Subtle inner border
-      const edge = Math.min(nx, 1 - nx, ny, 1 - ny);
-      if (edge < 0.04) {
-        r = 56; g = 189; b = 248;
-      }
-
-      // House silhouette in center
-      const dx = Math.abs(nx - 0.5);
-      const roofTop = 0.20;
-      const roofBase = 0.50;
-      const houseBottom = 0.80;
-
-      let inHouse = false;
-      // Triangular roof
-      if (ny >= roofTop && ny <= roofBase) {
-        const roofHalfW = ((ny - roofTop) / (roofBase - roofTop)) * 0.34;
-        if (dx <= roofHalfW) {
-          inHouse = true;
-        }
-      }
-      // House body
-      if (ny > roofBase && ny <= houseBottom && dx <= 0.24) {
-        inHouse = true;
-      }
-      // Door cutout
-      const inDoor = (ny >= 0.58 && ny <= houseBottom && dx <= 0.065);
-
-      if (inHouse && !inDoor) {
-        r = 56; g = 189; b = 248; // #38bdf8
-      } else if (inDoor) {
-        r = 15; g = 23; b = 42;   // #0f172a
-      }
-
-      const idx = (y * size + x) * 4;
-      buf[idx] = r;
-      buf[idx + 1] = g;
-      buf[idx + 2] = b;
-      buf[idx + 3] = a;
-    }
-  }
-  return encodePNG(size, size, buf);
-}
-
-const appDir = path.join(__dirname, '..', 'app');
-fs.writeFileSync(path.join(appDir, 'icon.png'), drawIcon(80));
-fs.writeFileSync(path.join(appDir, 'largeIcon.png'), drawIcon(130));
-console.log('Generated app/icon.png (80x80) and app/largeIcon.png (130x130)');
+  ws.close();
+  proc.kill();
+  process.exit(0);
+})().catch(err => { console.error(err); process.exit(1); });
