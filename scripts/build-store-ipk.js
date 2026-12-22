@@ -55,7 +55,7 @@ const cleanConfig =
   "  haToken: '',\n" +
   "  go2rtcUrl: '',\n" +
   "  defaultArea: 'living room',\n" +
-  '  cameraRefreshMs: 12000\n' +
+  '  cameraRefreshMs: 8000\n' +
   '};\n';
 fs.writeFileSync(path.join(stageApp, 'config.js'), cleanConfig, 'utf8');
 

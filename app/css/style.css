@@ -1288,15 +1288,76 @@ body.is-grab-scrolling * {
 }
 
 /* ==================== FULL-BLEED HOMEKIT CAMERA CARDS ==================== */
+.camera-grid.cam-grid-4 {
+  margin-left: -8px;
+  margin-right: -8px;
+}
+
 .camera-card {
   width: 482px;
-  height: 290px;
-  margin: 0 10px 22px 10px;
+  height: 274px;
+  margin: 0 10px 20px 10px;
   border-radius: 20px;
   background-color: #060b16;
   border: 1px solid rgba(255, 255, 255, 0.10);
   overflow: hidden;
   position: relative;
+}
+
+.camera-grid.cam-grid-2 .camera-card {
+  width: 734px;
+  height: 414px;
+  margin: 0 10px 20px 10px;
+  border-radius: 22px;
+}
+
+.camera-grid.cam-grid-2 .camera-thumb-btn,
+.camera-grid.cam-grid-2 .camera-refresh-ring {
+  border-radius: 22px;
+}
+
+.camera-grid.cam-grid-2 .camera-name {
+  font-size: 24px;
+  max-width: 540px;
+}
+
+.camera-grid.cam-grid-4 .camera-card {
+  width: 360px;
+  height: 218px;
+  margin: 0 8px 16px 8px;
+  border-radius: 16px;
+}
+
+.camera-grid.cam-grid-4 .camera-thumb-btn,
+.camera-grid.cam-grid-4 .camera-refresh-ring {
+  border-radius: 16px;
+}
+
+.camera-grid.cam-grid-4 .camera-scrim {
+  padding: 32px 12px 10px 12px;
+}
+
+.camera-grid.cam-grid-4 .camera-name {
+  font-size: 16px;
+  max-width: 245px;
+}
+
+.camera-grid.cam-grid-4 .camera-status-pill {
+  padding: 3px 8px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+
+.camera-grid.cam-grid-4 .camera-fav-float {
+  top: 8px;
+  right: 8px;
+  width: 34px;
+  height: 34px;
+  font-size: 18px;
+}
+
+.camera-grid.cam-grid-4 .camera-placeholder {
+  font-size: 15px;
 }
 
 .camera-thumb-btn {
@@ -1315,6 +1376,7 @@ body.is-grab-scrolling * {
 
 .camera-thumb-btn.focused {
   border-color: #38bdf8;
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.45);
 }
 
 .camera-thumb {
@@ -1322,6 +1384,7 @@ body.is-grab-scrolling * {
   height: 100%;
   object-fit: cover;
   display: block;
+  background-color: #060b16;
 }
 
 .camera-placeholder {
@@ -1332,12 +1395,21 @@ body.is-grab-scrolling * {
   bottom: 0;
   display: -webkit-flex;
   display: flex;
+  -webkit-flex-direction: column;
+  flex-direction: column;
   -webkit-align-items: center;
   align-items: center;
   -webkit-justify-content: center;
   justify-content: center;
   color: #64748b;
-  font-size: 18px;
+  font-size: 17px;
+  pointer-events: none;
+}
+
+.camera-placeholder .mdi {
+  font-size: 32px;
+  margin-bottom: 6px;
+  opacity: 0.55;
 }
 
 .camera-scrim {
@@ -1365,7 +1437,7 @@ body.is-grab-scrolling * {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 340px;
+  max-width: 330px;
 }
 
 .camera-status-pill {
@@ -1375,13 +1447,47 @@ body.is-grab-scrolling * {
   align-items: center;
   padding: 4px 10px;
   border-radius: 10px;
-  background-color: rgba(15, 23, 42, 0.78);
+  background-color: rgba(15, 23, 42, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.14);
   font-size: 13px;
   font-weight: 700;
   color: #7dd3fc;
   text-transform: uppercase;
   letter-spacing: 0.5px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
+}
+
+.camera-status-pill.is-live {
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.35);
+}
+
+.camera-status-pill.is-paused {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+.camera-status-pill.is-offline {
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.38);
+}
+
+.cam-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #22c55e;
+  margin-right: 6px;
+  display: inline-block;
+}
+
+.camera-status-pill.is-paused .cam-live-dot {
+  background-color: #f59e0b;
+}
+
+.camera-status-pill.is-offline .cam-live-dot {
+  background-color: #ef4444;
 }
 
 .camera-fav-float {
@@ -1392,6 +1498,64 @@ body.is-grab-scrolling * {
   background-color: rgba(10, 15, 28, 0.72);
   border-color: rgba(255, 255, 255, 0.22);
   z-index: 4;
+}
+
+/* Camera Header Density Switcher & Live/Pause Pill */
+.cam-density-group {
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  background-color: rgba(6, 10, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  padding: 3px;
+  margin-right: 10px;
+}
+
+.cam-density-btn {
+  height: 40px;
+  padding: 0 14px;
+  margin-right: 3px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-color: transparent;
+  color: #94a3b8;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cam-density-btn:last-child {
+  margin-right: 0;
+}
+
+.cam-density-btn.active {
+  background: -webkit-linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.cam-density-btn.focused {
+  border-color: #38bdf8;
+  background-color: #0369a1;
+  color: #ffffff;
+}
+
+.btn-cam-live {
+  margin-right: 10px;
+}
+
+.btn-cam-live.is-paused {
+  background-color: rgba(217, 119, 6, 0.28);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+
+.btn-cam-live .mdi {
+  margin-right: 6px;
+  font-size: 19px;
 }
 
 /* ==================== NOTIFICATIONS ==================== */
@@ -2339,14 +2503,24 @@ body.is-grab-scrolling * {
 }
 
 
-/* ==================== CAMERA REFRESH YELLOW FADE OUTLINE ==================== */
-@-webkit-keyframes camRefreshFlash {
-  0% { opacity: 1; }
+/* ==================== CAMERA REFRESH SUBTLE FADE OUTLINE (ZERO-REFLOW A/B TOGGLE) ==================== */
+@-webkit-keyframes camRefreshFlashA {
+  0% { opacity: 0.85; }
   100% { opacity: 0; }
 }
 
-@keyframes camRefreshFlash {
-  0% { opacity: 1; }
+@keyframes camRefreshFlashA {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+
+@-webkit-keyframes camRefreshFlashB {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+
+@keyframes camRefreshFlashB {
+  0% { opacity: 0.85; }
   100% { opacity: 0; }
 }
 
@@ -2358,15 +2532,19 @@ body.is-grab-scrolling * {
   left: 0;
   border-radius: 20px;
   border: 3px solid #fbbf24;
-  box-shadow: inset 0 0 14px rgba(251, 191, 36, 0.45);
   pointer-events: none;
   z-index: 8;
   opacity: 0;
 }
 
-.camera-refresh-ring.flash {
-  -webkit-animation: camRefreshFlash 0.5s ease-out forwards;
-  animation: camRefreshFlash 0.5s ease-out forwards;
+.camera-refresh-ring.flash-a {
+  -webkit-animation: camRefreshFlashA 0.45s ease-out forwards;
+  animation: camRefreshFlashA 0.45s ease-out forwards;
+}
+
+.camera-refresh-ring.flash-b {
+  -webkit-animation: camRefreshFlashB 0.45s ease-out forwards;
+  animation: camRefreshFlashB 0.45s ease-out forwards;
 }
 
 /* ==================== OAUTH2 CONNECT / SETTINGS WIZARD ==================== */

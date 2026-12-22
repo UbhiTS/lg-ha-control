@@ -34,6 +34,7 @@
   var scrollDownBtn = null;
   var scrollHoldTimer = null;
   var scrollHoldInterval = null;
+  var scrollCtrlRafPending = false;
   var suppressNextClick = false;
 
   function isVisible(el) {
@@ -384,9 +385,10 @@
     var bestFallbackScore = Infinity;
 
     for (var i = 0; i < candidates.length; i++) {
-      var cand = candidates[i];
+      var item = candidates[i];
+      var cand = item && item.el ? item.el : item;
       if (cand === fromEl) { continue; }
-      var r = cand.getBoundingClientRect();
+      var r = (item && item.rect) ? item.rect : cand.getBoundingClientRect();
 
       // Skip elements that are strictly overlaid inside fromEl (e.g., floating star inside camera thumb)
       var strictlyInside = (r.left >= rect.left - 2 && r.right <= rect.right + 2 &&
@@ -580,35 +582,38 @@
       }
     }
 
-    // 4. Main Content & Header zone rules
+    // 4. Main Content & Header zone rules (batch rect reads once to avoid per-node getComputedStyle/reflow storms)
     var mainCandidates = [];
-    var allMainNodes = getFocusables(mainEl || document);
-    for (var j = 0; j < allMainNodes.length; j++) {
-      var node = allMainNodes[j];
-      if (scrollContainer && scrollContainer.contains(node)) {
+    var rawMainNodes = (mainEl || document).querySelectorAll('.focusable');
+    var paneForScroll = activeScroll || scrollContainer;
+    var paneRect = paneForScroll ? paneForScroll.getBoundingClientRect() : null;
+    var paneScrollTop = paneForScroll ? paneForScroll.scrollTop : 0;
+    for (var j = 0; j < rawMainNodes.length; j++) {
+      var node = rawMainNodes[j];
+      if (!node || node.disabled) { continue; }
+      var nRect = node.getBoundingClientRect();
+      if (nRect.width <= 0 || nRect.height <= 0) { continue; }
+      var inScrollNode = !!(scrollContainer && scrollContainer.contains(node));
+      if (inScroll && (direction === 'left' || direction === 'right') && !inScrollNode) {
+        continue;
+      }
+      if (inScrollNode && paneRect) {
         if (direction === 'left' || direction === 'right') {
-          if (!isInScrollView(node)) { continue; }
+          if (nRect.bottom <= paneRect.top + 4 || nRect.top >= paneRect.bottom - 4) { continue; }
         } else if (direction === 'up' && inScroll) {
-          var sRect = (activeScroll || scrollContainer).getBoundingClientRect();
-          var nRect = node.getBoundingClientRect();
-          if (nRect.bottom <= sRect.top + 4 && (activeScroll || scrollContainer).scrollTop <= 8) {
-            continue;
-          }
+          if (nRect.bottom <= paneRect.top + 4 && paneScrollTop <= 8) { continue; }
         }
       }
-      if (inScroll && (direction === 'left' || direction === 'right')) {
-        if (!scrollContainer.contains(node)) { continue; }
-      }
-      mainCandidates.push(node);
+      mainCandidates.push({ el: node, rect: nRect, inPane: !!(paneForScroll && paneForScroll.contains(node)) });
     }
 
     // 4a. Pressing UP inside scrollable content:
     // If the user scrolled down past read-only content (e.g. Energy charts/tables), scroll smoothly UP first
     // before jumping out of the scroll pane to the filter bar or header!
     if (inScroll && direction === 'up') {
-      var paneSc = activeScroll || scrollContainer;
+      var paneSc = paneForScroll;
       var curRect = currentEl.getBoundingClientRect();
-      var scRect = paneSc.getBoundingClientRect();
+      var scRect = paneRect;
 
       // If current focused element has been scrolled off the top, scroll back up first so user sees top content
       if (paneSc.scrollTop > 4 && curRect.top < scRect.top - 4) {
@@ -618,11 +623,8 @@
 
       var aboveInScroll = [];
       for (var k = 0; k < mainCandidates.length; k++) {
-        if (paneSc.contains(mainCandidates[k])) {
-          var kr = mainCandidates[k].getBoundingClientRect();
-          if (kr.bottom <= curRect.top + 8) {
-            aboveInScroll.push(mainCandidates[k]);
-          }
+        if (mainCandidates[k].inPane && mainCandidates[k].rect.bottom <= curRect.top + 8) {
+          aboveInScroll.push(mainCandidates[k]);
         }
       }
       if (aboveInScroll.length > 0) {
@@ -862,6 +864,20 @@
     }, true);
   }
 
+  function scheduleUpdateScrollControls() {
+    if (scrollCtrlRafPending) { return; }
+    scrollCtrlRafPending = true;
+    var run = function () {
+      scrollCtrlRafPending = false;
+      updateScrollControls();
+    };
+    if (global.requestAnimationFrame) {
+      global.requestAnimationFrame(run);
+    } else {
+      setTimeout(run, 32);
+    }
+  }
+
   function init(opts) {
     opts = opts || {};
     onBackHandler = opts.onBack || null;
@@ -875,9 +891,9 @@
     document.addEventListener('keydown', handleKeyDown, false);
     document.addEventListener('keyup', handleKeyUp, false);
 
-    // Keep floating scroll buttons synced on scroll, resize, and DOM updates
-    document.addEventListener('scroll', updateScrollControls, true);
-    global.addEventListener('resize', updateScrollControls, false);
+    // Keep floating scroll buttons synced on scroll, resize, and DOM updates (rAF-throttled to avoid per-frame reflows)
+    document.addEventListener('scroll', scheduleUpdateScrollControls, true);
+    global.addEventListener('resize', scheduleUpdateScrollControls, false);
     var contentBody = document.getElementById('content-body');
     if (contentBody && global.MutationObserver) {
       var mo = new global.MutationObserver(function () {
@@ -988,7 +1004,15 @@
       }
     }
     var wheelEvt = 'onwheel' in document ? 'wheel' : 'mousewheel';
-    document.addEventListener(wheelEvt, handleWheel, false);
+    var wheelOpts = false;
+    try {
+      var passiveProbe = Object.defineProperty({}, 'passive', {
+        get: function () { wheelOpts = { passive: false }; return false; }
+      });
+      global.addEventListener('tvnavPassiveTest', null, passiveProbe);
+      global.removeEventListener('tvnavPassiveTest', null, passiveProbe);
+    } catch (e) {}
+    document.addEventListener(wheelEvt, handleWheel, wheelOpts);
   }
 
   global.TVNav = {

@@ -9,6 +9,11 @@
   var FAV_STORAGE_KEY = 'lg_ha_control_favorites_v1';
   var ORDER_STORAGE_KEY = 'lg_ha_control_order_v1';
   var CAM_MODE_STORAGE_KEY = 'lg_ha_control_cam_mode_v1';
+  var CAM_LAYOUT_STORAGE_KEY = 'lg_ha_control_cam_layout_v1';
+
+  var CAM_THUMB_W = 512;
+  var CAM_THUMB_H = 288;
+  var MAX_CAM_THUMB_CACHE = 24;
 
   var client = null;
   var config = loadConfig();
@@ -42,19 +47,40 @@
   var notificationsList = [];
 
   var cameraRefreshTimer = null;
+  var cameraAgeTimer = null;
   var cameraEntityIds = [];
-  var cameraThumbCache = {};
-  var cameraFailCooldown = {};
+  var cameraThumbCache = {};       // eid -> { canvas: HTMLCanvasElement, ts: number }
+  var cameraThumbCacheOrder = [];  // LRU list of entity_ids
+  var cameraLastLoadedAt = {};     // eid -> timestamp of last successful frame
+  var cameraFailCooldown = {};     // eid -> retry-after timestamp
+  var cameraFailCount = {};        // eid -> consecutive failure count
+  var cameraGo2rtcBackoff = {};    // eid -> retry-after timestamp for go2rtc frame.jpeg
+  var cameraFastGo2rtc = {};       // eid -> true when go2rtc snapshot succeeded fast
+  var go2rtcKnownStreams = null;   // null = unknown, or { streamName: true }
+  var go2rtcCatalogUrl = '';
+  var go2rtcStreamsFetchedAt = 0;
+  var go2rtcStreamsFetching = false;
+  var go2rtcConsecFailCount = 0;
+  var go2rtcSnapDisabledUntil = 0;
   var activeThumbLoaders = [];
+  var cameraInFlightMap = {};      // idx -> true
+  var cameraActiveWorkers = 0;
   var cameraRefreshSeq = 0;
-  var cameraThumbInFlight = false;
+  var cameraRingToggle = {};       // idx -> boolean (zero-reflow A/B CSS animation toggle)
+  var cachedVisibleCamIndices = [];
   var cameraScrollDebounce = null;
+  var cameraRefreshPaused = false;
+  var cameraForceOnceMap = {};     // eid -> true (one-shot refresh even while paused/manual)
+  var cameraLayoutCols = loadCameraLayout(); // 0 = auto, 2, 3, or 4
   var activeCameraIndex = -1;
   var cameraStreamMode = loadCameraMode(); // 'mjpeg' | 'hls' | 'fullres'
   var cameraMuted = false;
   var cameraFullSnapTimer = null;
   var activeHls = null;
   var cameraLoadSeq = 0;
+  var lastCamPaintAt = 0;
+  var lastUserInteractionAt = 0;
+  var lastSidebarBadgeAt = 0;
 
   var showConnectWizard = false;
   var showAdvancedToken = false;
@@ -138,6 +164,14 @@
       if (raw) { saved = JSON.parse(raw); }
     } catch (e) {}
 
+    var rawRefresh = (saved.cameraRefreshMs !== undefined && saved.cameraRefreshMs !== null && saved.cameraRefreshMs !== '')
+      ? parseInt(saved.cameraRefreshMs, 10)
+      : ((def.cameraRefreshMs !== undefined && def.cameraRefreshMs !== null && def.cameraRefreshMs !== '')
+        ? parseInt(def.cameraRefreshMs, 10)
+        : 8000);
+    if (isNaN(rawRefresh) || rawRefresh < 0) { rawRefresh = 8000; }
+    if (rawRefresh > 0 && rawRefresh < 3000) { rawRefresh = 3000; }
+
     return {
       haUrl: saved.haUrl || def.haUrl || 'http://homeassistant.local:8123',
       haToken: saved.haToken !== undefined ? saved.haToken : (def.haToken || ''),
@@ -147,7 +181,7 @@
       authMethod: saved.authMethod || (saved.refreshToken ? 'oauth' : 'token'),
       go2rtcUrl: (saved.go2rtcUrl !== undefined ? saved.go2rtcUrl : (def.go2rtcUrl || '')).replace(/\/+$/, ''),
       defaultArea: (saved.defaultArea || def.defaultArea || 'living room').toLowerCase(),
-      cameraRefreshMs: parseInt(saved.cameraRefreshMs || def.cameraRefreshMs || 12000, 10),
+      cameraRefreshMs: rawRefresh,
       ambientIdleEnabled: saved.ambientIdleEnabled !== undefined ? !!saved.ambientIdleEnabled : true,
       ambientIdleMin: (saved.ambientIdleMin && parseInt(saved.ambientIdleMin, 10) > 0) ? parseInt(saved.ambientIdleMin, 10) : 5,
       ambientSlideSec: saved.ambientSlideSec !== undefined ? (parseInt(saved.ambientSlideSec, 10) || 0) : 10
@@ -265,6 +299,57 @@
     try {
       localStorage.setItem(CAM_MODE_STORAGE_KEY, mode);
     } catch (e) {}
+  }
+
+  function loadCameraLayout() {
+    try {
+      var v = parseInt(localStorage.getItem(CAM_LAYOUT_STORAGE_KEY), 10);
+      if (v === 2 || v === 3 || v === 4) { return v; }
+    } catch (e) {}
+    return 0; // 0 = auto (4x3 wall for 7+ cameras, 3x2 otherwise)
+  }
+
+  function saveCameraLayout(cols) {
+    cameraLayoutCols = (cols === 2 || cols === 3 || cols === 4) ? cols : 0;
+    try {
+      localStorage.setItem(CAM_LAYOUT_STORAGE_KEY, String(cameraLayoutCols));
+    } catch (e) {}
+  }
+
+  function getEffectiveCameraCols(camCount) {
+    if (cameraLayoutCols === 2 || cameraLayoutCols === 3 || cameraLayoutCols === 4) {
+      return cameraLayoutCols;
+    }
+    return camCount >= 7 ? 4 : 3;
+  }
+
+  function markUserInteraction() {
+    lastUserInteractionAt = new Date().getTime();
+  }
+
+  function clearCameraCaches() {
+    for (var k in cameraThumbCache) {
+      if (cameraThumbCache.hasOwnProperty(k) && cameraThumbCache[k] && cameraThumbCache[k].canvas) {
+        try {
+          cameraThumbCache[k].canvas.width = 1;
+          cameraThumbCache[k].canvas.height = 1;
+        } catch (e) {}
+      }
+    }
+    cameraThumbCache = {};
+    cameraThumbCacheOrder = [];
+    cameraLastLoadedAt = {};
+    cameraFailCooldown = {};
+    cameraFailCount = {};
+    cameraGo2rtcBackoff = {};
+    cameraFastGo2rtc = {};
+    cameraForceOnceMap = {};
+    go2rtcKnownStreams = null;
+    go2rtcCatalogUrl = '';
+    go2rtcStreamsFetchedAt = 0;
+    go2rtcStreamsFetching = false;
+    go2rtcConsecFailCount = 0;
+    go2rtcSnapDisabledUntil = 0;
   }
 
   function isFavorite(entityId) {
@@ -1052,10 +1137,19 @@
 
   function stopCameraPolling() {
     cameraRefreshSeq++;
-    cameraThumbInFlight = false;
+    cameraActiveWorkers = 0;
+    cameraInFlightMap = {};
     if (cameraRefreshTimer) {
-      clearInterval(cameraRefreshTimer);
+      clearTimeout(cameraRefreshTimer);
       cameraRefreshTimer = null;
+    }
+    if (cameraAgeTimer) {
+      clearInterval(cameraAgeTimer);
+      cameraAgeTimer = null;
+    }
+    if (cameraScrollDebounce) {
+      clearTimeout(cameraScrollDebounce);
+      cameraScrollDebounce = null;
     }
     // Immediately abort any in-flight thumbnail Image requests to free all browser sockets for fullscreen video
     for (var i = 0; i < activeThumbLoaders.length; i++) {
@@ -1069,35 +1163,47 @@
     activeThumbLoaders = [];
   }
 
+  // Zero-reflow refresh flash: alternates between two identical CSS keyframe names
+  // so Chromium restarts the opacity animation on the compositor with zero layout reads.
   function flashCameraRefreshRing(idx) {
     var ring = document.getElementById('cam-ring-' + idx);
     if (!ring) { return; }
-    ring.className = 'camera-refresh-ring';
-    // Force reflow on this tiny absolute overlay to restart the 0.5s yellow fade cleanly
-    void ring.offsetWidth;
-    ring.className = 'camera-refresh-ring flash';
+    cameraRingToggle[idx] = !cameraRingToggle[idx];
+    ring.className = cameraRingToggle[idx] ? 'camera-refresh-ring flash-a' : 'camera-refresh-ring flash-b';
   }
 
-  function startCameraGridLoop() {
+  function startCameraGridLoop(forceImmediate) {
     stopCameraPolling();
     if (reorderMode || document.hidden || cameraEntityIds.length === 0) { return; }
     if (activeTab !== 'cameras' && activeTab !== 'home' && activeTab !== 'rooms') { return; }
 
-    if (activeTab === 'cameras') {
-      // Continuously cycle through all visible cameras sequentially using a bounded parallel worker pool:
-      // - 4 parallel workers with go2rtc (~44 KB frames, leaving 2 of 6 HTTP/1.1 sockets free for instant fullscreen open)
-      // - 2 parallel workers with Home Assistant fallback (4K frames)
-      startContinuousCameraRefresh();
-      return;
+    refreshVisibleCameraCache(false);
+    if (forceImmediate) {
+      lastUserInteractionAt = 0;
+      for (var fi = 0; fi < cachedVisibleCamIndices.length; fi++) {
+        var fEid = cameraEntityIds[cachedVisibleCamIndices[fi]];
+        if (fEid) {
+          delete cameraFailCooldown[fEid];
+          delete cameraFailCount[fEid];
+          cameraForceOnceMap[fEid] = true;
+        }
+      }
+      go2rtcSnapDisabledUntil = 0;
+      go2rtcConsecFailCount = 0;
     }
 
-    // Home & Rooms tabs: keep camera strips fresh periodically without saturating animations
-    refreshCameraThumbnails(false);
-    cameraRefreshTimer = setInterval(function () {
-      if ((activeTab === 'home' || activeTab === 'rooms') && activeCameraIndex === -1 && !reorderMode && !document.hidden && !cameraThumbInFlight) {
-        refreshCameraThumbnails(false);
-      }
-    }, Math.max(5000, config.cameraRefreshMs));
+    var bootSeq = cameraRefreshSeq;
+    if (!demoMode && config.go2rtcUrl && isSafeUrl(config.go2rtcUrl) && go2rtcKnownStreams === null) {
+      ensureGo2rtcStreamCatalog(function () {
+        if (bootSeq === cameraRefreshSeq && !reorderMode && !document.hidden && activeCameraIndex === -1 &&
+            (activeTab === 'cameras' || activeTab === 'home' || activeTab === 'rooms')) {
+          startSmartCameraScheduler();
+        }
+      });
+    } else {
+      ensureGo2rtcStreamCatalog();
+      startSmartCameraScheduler();
+    }
   }
 
   function switchTab(tab, initialFilter) {
@@ -1190,13 +1296,27 @@
       pendingContentRender = true;
     }
     if (renderThrottleTimer) { return; }
-    renderThrottleTimer = setTimeout(function () {
+    function flushPendingStateUi() {
       renderThrottleTimer = null;
+      var now = new Date().getTime();
+      // Yield to active remote/scroll input so background HA updates never cause stutter
+      if ((now - lastUserInteractionAt) < 420 && !activeModalEntityId) {
+        renderThrottleTimer = setTimeout(flushPendingStateUi, 320);
+        return;
+      }
       var doBadges = pendingBadgeUpdate;
       var doContent = pendingContentRender;
       pendingBadgeUpdate = false;
       pendingContentRender = false;
-      if (doBadges) { updateSidebarBadges(); }
+      if (doBadges) {
+        // On Cameras tab, coalesce full 1500-entity badge sweeps to at most once per 1.5s
+        if (activeTab !== 'cameras' || (now - lastSidebarBadgeAt) >= 1500) {
+          lastSidebarBadgeAt = now;
+          updateSidebarBadges();
+        } else {
+          pendingBadgeUpdate = true;
+        }
+      }
       if (ambientActive) { renderAmbientMode(); }
       if (activeModalEntityId) { renderDetailModal(); }
       if (doContent && initialBootDone && activeCameraIndex === -1 && !reorderMode && !document.hidden) {
@@ -1205,7 +1325,8 @@
           renderCurrentTab(true);
         }
       }
-    }, 280);
+    }
+    renderThrottleTimer = setTimeout(flushPendingStateUi, 280);
   }
 
   function renderCurrentTab(preserveFocus) {
@@ -1598,17 +1719,17 @@
   }
 
   function buildCameraCardHtml(st, idx, focusPrefix) {
-    var cached = cameraThumbCache[st.entity_id] || '';
+    var hasCached = !!(cameraThumbCache[st.entity_id] && cameraThumbCache[st.entity_id].canvas);
     var pickedCls = (reorderMode && reorderPickedId === st.entity_id) ? ' reorder-picked' : '';
     return (
       '<div class="camera-card reorderable-card' + pickedCls + '" id="cam-card-' + idx + '" data-order-id="' + escapeHtml(st.entity_id) + '">' +
         getReorderOverlayHtml(st.entity_id, 'cameras', focusPrefix) +
         '<button class="camera-thumb-btn focusable" data-focus-id="' + focusPrefix + '-' + escapeHtml(st.entity_id) + '" data-cam-index="' + idx + '">' +
-          '<div class="camera-placeholder" id="cam-ph-' + idx + '"' + (cached ? ' style="display:none;"' : '') + '>Loading...</div>' +
-          '<img class="camera-thumb" id="cam-img-' + idx + '"' + (cached ? ' src="' + escapeHtml(cached) + '"' : ' style="visibility:hidden;"') + ' alt="' + escapeHtml(getFriendlyName(st)) + '">' +
+          '<div class="camera-placeholder" id="cam-ph-' + idx + '"' + (hasCached ? ' style="display:none;"' : '') + '><i class="mdi mdi-cctv"></i><span>Loading...</span></div>' +
+          '<canvas class="camera-thumb" id="cam-canvas-' + idx + '" width="' + CAM_THUMB_W + '" height="' + CAM_THUMB_H + '"' + (hasCached ? '' : ' style="visibility:hidden;"') + '></canvas>' +
           '<div class="camera-scrim">' +
             '<div class="camera-name">' + escapeHtml(getFriendlyName(st)) + '</div>' +
-            '<div class="camera-status-pill">' + escapeHtml(st.state) + '</div>' +
+            '<div class="camera-status-pill" id="cam-pill-' + idx + '">' + escapeHtml(st.state) + '</div>' +
           '</div>' +
         '</button>' +
         '<div class="camera-refresh-ring" id="cam-ring-' + idx + '"></div>' +
@@ -4186,7 +4307,15 @@
 
     bindTileAndClimateControls(bodyEl);
     if (cameraEntityIds.length > 0) {
-      startCameraGridLoop();
+      hydrateCachedCameraCanvases();
+      var roomsPane = document.getElementById('rooms-detail-pane');
+      if (roomsPane) {
+        roomsPane.addEventListener('scroll', function () {
+          markUserInteraction();
+          scheduleVisibleCameraRecalc();
+        }, false);
+      }
+      startCameraGridLoop(false);
     }
   }
 
@@ -7060,21 +7189,330 @@
   }
 
   /* ==================== CAMERAS ==================== */
+  function formatCameraAgeShort(ts, now) {
+    if (!ts) { return ''; }
+    var sec = Math.max(0, Math.round((now - ts) / 1000));
+    if (sec < 6) { return 'LIVE'; }
+    if (sec < 60) { return sec + 's'; }
+    var min = Math.floor(sec / 60);
+    if (min < 60) { return min + 'm'; }
+    return Math.floor(min / 60) + 'h';
+  }
+
+  function updateCameraCardStatusPill(idx, eid) {
+    var pill = document.getElementById('cam-pill-' + idx);
+    if (!pill) { return; }
+    var now = new Date().getTime();
+    var entry = cameraThumbCache[eid];
+    var fails = cameraFailCount[eid] || 0;
+    var hasFrame = !!(entry && entry.canvas);
+
+    if (!hasFrame && fails >= 1) {
+      pill.className = 'camera-status-pill is-offline';
+      pill.innerHTML = '<span class="cam-live-dot"></span>OFFLINE';
+      return;
+    }
+    if (hasFrame) {
+      var ageLabel = formatCameraAgeShort(entry.ts, now);
+      if (fails >= 2) {
+        pill.className = 'camera-status-pill is-offline';
+        pill.innerHTML = '<span class="cam-live-dot"></span>' + escapeHtml(ageLabel || 'OFFLINE');
+      } else if (cameraRefreshPaused || config.cameraRefreshMs === 0) {
+        pill.className = 'camera-status-pill is-paused';
+        pill.innerHTML = '<span class="cam-live-dot"></span>' + escapeHtml(ageLabel === 'LIVE' ? 'PAUSED' : ageLabel);
+      } else {
+        pill.className = 'camera-status-pill is-live';
+        pill.innerHTML = '<span class="cam-live-dot"></span>' + escapeHtml(ageLabel || 'LIVE');
+      }
+      return;
+    }
+    var st = client && client.states ? client.states[eid] : null;
+    pill.className = 'camera-status-pill';
+    pill.textContent = st && st.state ? st.state : 'idle';
+  }
+
+  function updateVisibleCameraAgeBadges() {
+    if (activeCameraIndex !== -1 || reorderMode || document.hidden) { return; }
+    if (activeTab !== 'cameras' && activeTab !== 'rooms') { return; }
+    if ((new Date().getTime() - lastUserInteractionAt) < 400) { return; }
+    for (var i = 0; i < cachedVisibleCamIndices.length; i++) {
+      var idx = cachedVisibleCamIndices[i];
+      var eid = cameraEntityIds[idx];
+      if (eid) { updateCameraCardStatusPill(idx, eid); }
+    }
+  }
+
+  function drawImageCover(ctx, src, dstW, dstH) {
+    var sw = src.naturalWidth || src.width || 0;
+    var sh = src.naturalHeight || src.height || 0;
+    if (sw <= 0 || sh <= 0) { return false; }
+    var srcRatio = sw / sh;
+    var dstRatio = dstW / dstH;
+    var sx = 0;
+    var sy = 0;
+    var sW = sw;
+    var sH = sh;
+    if (srcRatio > dstRatio) {
+      sW = Math.round(sh * dstRatio);
+      sx = Math.round((sw - sW) / 2);
+    } else if (srcRatio < dstRatio) {
+      sH = Math.round(sw / dstRatio);
+      sy = Math.round((sh - sH) / 2);
+    }
+    try {
+      ctx.drawImage(src, sx, sy, sW, sH, 0, 0, dstW, dstH);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function putCameraThumbCache(eid, imgEl, nowTs) {
+    var entry = cameraThumbCache[eid];
+    var offCanvas = (entry && entry.canvas) ? entry.canvas : null;
+    if (!offCanvas) {
+      offCanvas = document.createElement('canvas');
+      offCanvas.width = CAM_THUMB_W;
+      offCanvas.height = CAM_THUMB_H;
+    }
+    var octx = offCanvas.getContext('2d');
+    if (!octx || !drawImageCover(octx, imgEl, CAM_THUMB_W, CAM_THUMB_H)) {
+      return null;
+    }
+    cameraThumbCache[eid] = { canvas: offCanvas, ts: nowTs };
+
+    // Keep LRU order bounded so even 50+ cameras stay under ~14 MB total RAM
+    var pos = cameraThumbCacheOrder.indexOf(eid);
+    if (pos !== -1) { cameraThumbCacheOrder.splice(pos, 1); }
+    cameraThumbCacheOrder.push(eid);
+    while (cameraThumbCacheOrder.length > MAX_CAM_THUMB_CACHE) {
+      var evictId = cameraThumbCacheOrder.shift();
+      if (evictId !== eid && cameraThumbCache[evictId]) {
+        try {
+          cameraThumbCache[evictId].canvas.width = 1;
+          cameraThumbCache[evictId].canvas.height = 1;
+        } catch (e) {}
+        delete cameraThumbCache[evictId];
+      }
+    }
+    return cameraThumbCache[eid];
+  }
+
+  function paintCameraCardFromCache(idx, eid) {
+    var entry = cameraThumbCache[eid];
+    if (!entry || !entry.canvas) { return false; }
+    var canvas = document.getElementById('cam-canvas-' + idx);
+    if (!canvas) { return false; }
+    var ctx = canvas.getContext('2d');
+    if (!ctx) { return false; }
+    try {
+      ctx.drawImage(entry.canvas, 0, 0, CAM_THUMB_W, CAM_THUMB_H);
+    } catch (e) {
+      return false;
+    }
+    canvas.style.visibility = 'visible';
+    var ph = document.getElementById('cam-ph-' + idx);
+    if (ph) { ph.style.display = 'none'; }
+    updateCameraCardStatusPill(idx, eid);
+    return true;
+  }
+
+  function hydrateCachedCameraCanvases() {
+    for (var i = 0; i < cameraEntityIds.length; i++) {
+      var eid = cameraEntityIds[i];
+      if (cameraThumbCache[eid]) {
+        paintCameraCardFromCache(i, eid);
+      } else {
+        updateCameraCardStatusPill(i, eid);
+      }
+    }
+  }
+
+  function ensureGo2rtcStreamCatalog(onDone) {
+    if (demoMode || !config.go2rtcUrl || !isSafeUrl(config.go2rtcUrl)) {
+      if (onDone) { onDone(); }
+      return;
+    }
+    var now = new Date().getTime();
+    if (go2rtcCatalogUrl !== config.go2rtcUrl) {
+      go2rtcCatalogUrl = config.go2rtcUrl;
+      go2rtcKnownStreams = null;
+      go2rtcStreamsFetchedAt = 0;
+      go2rtcConsecFailCount = 0;
+      go2rtcSnapDisabledUntil = 0;
+      cameraGo2rtcBackoff = {};
+      cameraFastGo2rtc = {};
+    }
+    if (go2rtcStreamsFetchedAt && (now - go2rtcStreamsFetchedAt) < 300000) {
+      if (onDone) { onDone(); }
+      return;
+    }
+    if (go2rtcStreamsFetching) {
+      if (onDone) { onDone(); }
+      return;
+    }
+    go2rtcStreamsFetching = true;
+    try {
+      var xhr = new XMLHttpRequest();
+      var finished = false;
+      var guard = setTimeout(function () {
+        if (!finished) {
+          finished = true;
+          go2rtcStreamsFetching = false;
+          go2rtcStreamsFetchedAt = new Date().getTime();
+          try { xhr.abort(); } catch (e) {}
+          if (onDone) { onDone(); }
+        }
+      }, 2500);
+      xhr.open('GET', config.go2rtcUrl + '/api/streams', true);
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState !== 4 || finished) { return; }
+        finished = true;
+        clearTimeout(guard);
+        go2rtcStreamsFetching = false;
+        go2rtcStreamsFetchedAt = new Date().getTime();
+        if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+          try {
+            var parsed = JSON.parse(xhr.responseText);
+            if (parsed && typeof parsed === 'object') {
+              var map = {};
+              for (var sName in parsed) {
+                if (parsed.hasOwnProperty(sName)) { map[sName] = true; }
+              }
+              go2rtcKnownStreams = map;
+            }
+          } catch (e) {}
+        }
+        if (onDone) { onDone(); }
+      };
+      xhr.send();
+    } catch (e) {
+      go2rtcStreamsFetching = false;
+      if (onDone) { onDone(); }
+    }
+  }
+
+  function canUseGo2rtcForStream(streamName) {
+    if (demoMode || !config.go2rtcUrl || !isSafeUrl(config.go2rtcUrl)) { return false; }
+    if (go2rtcKnownStreams !== null) {
+      return !!go2rtcKnownStreams[streamName];
+    }
+    return true;
+  }
+
+  function canUseGo2rtcForSnapshot(eid) {
+    if (demoMode || !config.go2rtcUrl || !isSafeUrl(config.go2rtcUrl)) { return false; }
+    var now = new Date().getTime();
+    if (now < go2rtcSnapDisabledUntil) { return false; }
+    var slug = eid.replace(/^camera\./, '');
+    if (!canUseGo2rtcForStream(slug)) { return false; }
+    if (cameraGo2rtcBackoff[eid] && now < cameraGo2rtcBackoff[eid]) { return false; }
+    return true;
+  }
+
+  // Computes visible card indices ONCE (single scrollEl rect read) and caches the result
+  // so the refresh scheduler never forces synchronous layout reads on every worker tick.
+  function refreshVisibleCameraCache(nudgeLoop) {
+    var vis = [];
+    var scrollEl = document.getElementById('rooms-detail-pane') || document.getElementById('content-scroll');
+    if (!scrollEl || cameraEntityIds.length === 0) {
+      for (var a = 0; a < cameraEntityIds.length; a++) { vis.push(a); }
+      cachedVisibleCamIndices = vis;
+      return vis;
+    }
+    var sRect = scrollEl.getBoundingClientRect();
+    var topBound = sRect.top - 120;
+    var botBound = sRect.bottom + 120;
+    for (var i = 0; i < cameraEntityIds.length; i++) {
+      var cardEl = document.getElementById('cam-card-' + i);
+      if (!cardEl) { continue; }
+      var cRect = cardEl.getBoundingClientRect();
+      if (cRect.bottom >= topBound && cRect.top <= botBound) {
+        vis.push(i);
+      }
+    }
+    cachedVisibleCamIndices = vis;
+    if (nudgeLoop && activeCameraIndex === -1 && !reorderMode && !document.hidden &&
+        (activeTab === 'cameras' || activeTab === 'rooms')) {
+      scheduleCameraTick(120);
+    }
+    return vis;
+  }
+
+  function scheduleVisibleCameraRecalc() {
+    if ((activeTab !== 'cameras' && activeTab !== 'home' && activeTab !== 'rooms') || activeCameraIndex !== -1 || reorderMode) {
+      return;
+    }
+    if (cameraScrollDebounce) { clearTimeout(cameraScrollDebounce); }
+    cameraScrollDebounce = setTimeout(function () {
+      cameraScrollDebounce = null;
+      refreshVisibleCameraCache(true);
+    }, 260);
+  }
+
   function renderCamerasTab(titleEl, subEl, actionsEl, filterEl, bodyEl) {
     var allCams = getCameraEntities();
+    var areaMap = {};
+    var areaNames = [];
+    var hasNamedAreas = false;
+    for (var ai = 0; ai < allCams.length; ai++) {
+      var cArea = client.getAreaName(allCams[ai].entity_id);
+      if (cArea && cArea !== 'Other') { hasNamedAreas = true; }
+      if (!areaMap[cArea]) {
+        areaMap[cArea] = 0;
+        areaNames.push(cArea);
+      }
+      areaMap[cArea]++;
+    }
+    areaNames.sort(function (a, b) {
+      if (a === 'Other') { return 1; }
+      if (b === 'Other') { return -1; }
+      var al = a.toLowerCase();
+      var bl = b.toLowerCase();
+      return al < bl ? -1 : (al > bl ? 1 : 0);
+    });
+
     var favCount = countFavoritesIn(allCams);
     if (selectedCameraFilter === null) {
       selectedCameraFilter = favCount > 0 ? '__fav__' : '__all__';
     } else if (selectedCameraFilter === '__fav__' && favCount === 0) {
       selectedCameraFilter = '__all__';
+    } else if (selectedCameraFilter !== '__fav__' && selectedCameraFilter !== '__all__' && !areaMap[selectedCameraFilter]) {
+      selectedCameraFilter = '__all__';
     }
 
-    titleEl.textContent = 'Cameras';
-    subEl.textContent = allCams.length + ' cameras \u2014 select any preview for live view';
+    var cams = [];
+    cameraEntityIds = [];
+    for (var i = 0; i < allCams.length; i++) {
+      var camArea = client.getAreaName(allCams[i].entity_id);
+      if (selectedCameraFilter === '__all__' ||
+          (selectedCameraFilter === '__fav__' && isFavorite(allCams[i].entity_id)) ||
+          (selectedCameraFilter === camArea)) {
+        cams.push(allCams[i]);
+        cameraEntityIds.push(allCams[i].entity_id);
+      }
+    }
 
-    filterEl.innerHTML =
+    var effCols = getEffectiveCameraCols(allCams.length);
+    var layoutLabel = effCols === 4 ? '4\u00D73 Wall' : (effCols === 2 ? '2\u00D72 Large' : '3\u00D72 Grid');
+    var cadLabel = cameraRefreshPaused
+      ? 'Paused'
+      : (config.cameraRefreshMs === 0 ? 'Manual refresh' : ('Auto every ' + Math.round(config.cameraRefreshMs / 1000) + 's'));
+
+    titleEl.textContent = 'Cameras';
+    subEl.textContent = (cams.length === allCams.length ? (allCams.length + ' cameras') : (cams.length + ' of ' + allCams.length + ' cameras')) +
+      ' \u00B7 ' + layoutLabel + ' \u00B7 ' + cadLabel;
+
+    var pillsHtml =
       '<button class="filter-pill fav-pill focusable' + (selectedCameraFilter === '__fav__' ? ' active' : '') + '" data-focus-id="cfilter-0" data-filter="__fav__">\u2605 Favorites (' + favCount + ')</button>' +
       '<button class="filter-pill focusable' + (selectedCameraFilter === '__all__' ? ' active' : '') + '" data-focus-id="cfilter-1" data-filter="__all__">All (' + allCams.length + ')</button>';
+    if (hasNamedAreas) {
+      for (var ap = 0; ap < areaNames.length; ap++) {
+        var an = areaNames[ap];
+        pillsHtml += '<button class="filter-pill focusable' + (selectedCameraFilter === an ? ' active' : '') + '" data-focus-id="cfilter-' + (ap + 2) + '" data-filter="' + escapeHtml(an) + '">' + escapeHtml(an) + ' (' + areaMap[an] + ')</button>';
+      }
+    }
+    filterEl.innerHTML = pillsHtml;
     filterEl.className = 'filter-bar';
     var cPills = filterEl.querySelectorAll('.filter-pill');
     for (var cp = 0; cp < cPills.length; cp++) {
@@ -7085,21 +7523,43 @@
       };
     }
 
-    var cams = [];
-    cameraEntityIds = [];
-    for (var i = 0; i < allCams.length; i++) {
-      if (selectedCameraFilter === '__all__' || isFavorite(allCams[i].entity_id)) {
-        cams.push(allCams[i]);
-        cameraEntityIds.push(allCams[i].entity_id);
-      }
-    }
-
     if (!reorderMode) {
-      actionsEl.innerHTML = '<button id="cams-refresh-btn" class="btn btn-dark focusable" data-focus-id="cams-refresh">Refresh</button>';
-      document.getElementById('cams-refresh-btn').onclick = function () {
-        startCameraGridLoop();
-        showToast('Refreshing visible cameras...');
-      };
+      actionsEl.innerHTML =
+        '<div class="cam-density-group">' +
+          '<button class="cam-density-btn focusable' + (effCols === 2 ? ' active' : '') + '" data-focus-id="cams-cols-2" data-cam-cols="2" title="2 Columns (Large)">2\u00D72</button>' +
+          '<button class="cam-density-btn focusable' + (effCols === 3 ? ' active' : '') + '" data-focus-id="cams-cols-3" data-cam-cols="3" title="3 Columns (Standard)">3\u00D72</button>' +
+          '<button class="cam-density-btn focusable' + (effCols === 4 ? ' active' : '') + '" data-focus-id="cams-cols-4" data-cam-cols="4" title="4 Columns (Multi-Cam Wall)">4\u00D73</button>' +
+        '</div>' +
+        '<button id="cams-pause-btn" class="btn btn-dark btn-cam-live focusable' + (cameraRefreshPaused ? ' is-paused' : '') + '" data-focus-id="cams-pause">' +
+          '<i class="mdi ' + (cameraRefreshPaused ? 'mdi-play' : 'mdi-pause') + '"></i>' + (cameraRefreshPaused ? 'Paused' : 'Live') +
+        '</button>' +
+        '<button id="cams-refresh-btn" class="btn btn-dark focusable" data-focus-id="cams-refresh">Refresh</button>';
+
+      var colBtns = actionsEl.querySelectorAll('[data-cam-cols]');
+      for (var cb = 0; cb < colBtns.length; cb++) {
+        colBtns[cb].onclick = function () {
+          var nextCols = parseInt(this.getAttribute('data-cam-cols'), 10);
+          saveCameraLayout(nextCols);
+          stopCameraPolling();
+          renderCurrentTab(true);
+        };
+      }
+      var pauseBtn = document.getElementById('cams-pause-btn');
+      if (pauseBtn) {
+        pauseBtn.onclick = function () {
+          cameraRefreshPaused = !cameraRefreshPaused;
+          showToast(cameraRefreshPaused ? 'Camera wall auto-refresh paused' : 'Camera wall live refresh resumed');
+          stopCameraPolling();
+          renderCurrentTab(true);
+        };
+      }
+      var refBtn = document.getElementById('cams-refresh-btn');
+      if (refBtn) {
+        refBtn.onclick = function () {
+          startCameraGridLoop(true);
+          showToast('Refreshing visible cameras...');
+        };
+      }
     }
     addReorderButtonsToHeader(actionsEl, 'cameras', cams.length);
 
@@ -7109,220 +7569,325 @@
     }
 
     var html = reorderMode ? '<div class="reorder-banner"><span>Reorder Mode: Drag cameras with Air Mouse, click Move &rarr; Place Here, or use &#9664; &#9654; buttons.</span></div>' : '';
-    html += '<div class="card-grid">';
+    html += '<div class="card-grid camera-grid cam-grid-' + effCols + '">';
     for (var k = 0; k < cams.length; k++) {
       html += buildCameraCardHtml(cams[k], k, 'cam');
     }
     html += '</div>';
     bodyEl.innerHTML = html;
+    hydrateCachedCameraCanvases();
     bindTileAndClimateControls(bodyEl);
     bindReorderInteractions(bodyEl, 'cameras', cameraEntityIds);
 
-    startCameraGridLoop();
-  }
-
-  function isCardInViewport(idx) {
-    var scrollEl = document.getElementById('rooms-detail-pane') || document.getElementById('content-scroll');
-    var cardEl = document.getElementById('cam-card-' + idx);
-    if (!scrollEl || !cardEl) { return true; }
-    var sRect = scrollEl.getBoundingClientRect();
-    var cRect = cardEl.getBoundingClientRect();
-    return cRect.bottom >= (sRect.top - 140) && cRect.top <= (sRect.bottom + 140);
+    startCameraGridLoop(false);
   }
 
   function loadSingleCameraSnapshot(idx, eid, mySeq, onComplete) {
-    var img = document.getElementById('cam-img-' + idx);
+    var canvas = document.getElementById('cam-canvas-' + idx);
     var ph = document.getElementById('cam-ph-' + idx);
-    if (!img) { onComplete(); return; }
+    if (!canvas) { onComplete(false); return; }
     var nowTs = new Date().getTime();
 
-    function loadUrl(finalUrl, onFail) {
+    function markFinalFailure() {
+      var prevFails = (cameraFailCount[eid] || 0) + 1;
+      cameraFailCount[eid] = prevFails;
+      var backoffMs = prevFails >= 3 ? 60000 : (prevFails === 2 ? 45000 : 30000);
+      cameraFailCooldown[eid] = new Date().getTime() + backoffMs;
+      delete cameraForceOnceMap[eid];
+      if (mySeq === cameraRefreshSeq && document.body.contains(canvas)) {
+        if (ph && !cameraThumbCache[eid]) {
+          ph.style.display = 'flex';
+          ph.innerHTML = '<i class="mdi mdi-video-off-outline"></i><span>Unavailable</span>';
+        }
+        updateCameraCardStatusPill(idx, eid);
+      }
+      onComplete(false);
+    }
+
+    function loadUrl(finalUrl, timeoutMs, isGo2rtc, onFail) {
       var loader = new Image();
       activeThumbLoaders.push(loader);
       var doneFlag = false;
+      var startedAt = new Date().getTime();
+
       function detachLoader() {
         var idxL = activeThumbLoaders.indexOf(loader);
         if (idxL !== -1) { activeThumbLoaders.splice(idxL, 1); }
         loader.onload = null;
         loader.onerror = null;
-        loader.src = '';
+        try { loader.src = ''; } catch (e) {}
       }
+
       var guard = setTimeout(function () {
         if (!doneFlag) {
           doneFlag = true;
           detachLoader();
-          if (onFail) { onFail(); } else {
-            cameraFailCooldown[eid] = new Date().getTime() + 25000;
-            onComplete();
-          }
+          if (onFail) { onFail(); } else { markFinalFailure(); }
         }
-      }, 4500);
+      }, timeoutMs);
 
       loader.onload = function () {
         if (doneFlag) { return; }
         doneFlag = true;
         clearTimeout(guard);
-        delete cameraFailCooldown[eid];
-        if (mySeq === cameraRefreshSeq && document.body.contains(img)) {
-          cameraThumbCache[eid] = finalUrl;
-          img.src = finalUrl;
-          img.style.visibility = 'visible';
-          if (ph) { ph.style.display = 'none'; }
-          flashCameraRefreshRing(idx);
+
+        var elapsed = new Date().getTime() - startedAt;
+        if (isGo2rtc) {
+          go2rtcConsecFailCount = 0;
+          delete cameraGo2rtcBackoff[eid];
+          cameraFastGo2rtc[eid] = (elapsed < 1200);
         }
-        detachLoader();
-        onComplete();
+
+        function commitDecodedFrame() {
+          var commitNow = new Date().getTime();
+          if (mySeq !== cameraRefreshSeq || !document.body.contains(canvas)) {
+            detachLoader();
+            onComplete(false);
+            return;
+          }
+          // Downscale 4K snapshot into a tiny 512x288 cached canvas (590 KB vs 33 MB RGBA!),
+          // then immediately release the full-res Image buffer.
+          var cachedEntry = putCameraThumbCache(eid, loader, commitNow);
+          detachLoader();
+          if (!cachedEntry) {
+            if (onFail) { onFail(); } else { markFinalFailure(); }
+            return;
+          }
+          lastCamPaintAt = commitNow;
+          delete cameraFailCooldown[eid];
+          delete cameraFailCount[eid];
+          delete cameraForceOnceMap[eid];
+          cameraLastLoadedAt[eid] = commitNow;
+          paintCameraCardFromCache(idx, eid);
+          flashCameraRefreshRing(idx);
+          onComplete(true);
+        }
+
+        // Yield if user is actively navigating/scrolling OR another camera just painted within 180ms
+        var readyNow = new Date().getTime();
+        var inputWait = (readyNow - lastUserInteractionAt) < 220 ? 160 : 0;
+        var paintGap = (readyNow - lastCamPaintAt) < 180 ? (190 - (readyNow - lastCamPaintAt)) : 0;
+        var deferMs = Math.max(inputWait, paintGap);
+        if (deferMs > 0) {
+          setTimeout(commitDecodedFrame, deferMs);
+        } else {
+          commitDecodedFrame();
+        }
       };
+
       loader.onerror = function () {
         if (doneFlag) { return; }
         doneFlag = true;
         clearTimeout(guard);
         detachLoader();
-        if (onFail) {
-          onFail();
-        } else {
-          cameraFailCooldown[eid] = new Date().getTime() + 25000;
-          if (ph && img.style.visibility === 'hidden') {
-            ph.style.display = 'flex';
-            ph.textContent = 'Unavailable';
-          }
-          onComplete();
-        }
+        if (onFail) { onFail(); } else { markFinalFailure(); }
       };
+
       loader.src = finalUrl;
     }
 
+    function loadViaSignedPath() {
+      if (mySeq !== cameraRefreshSeq) { onComplete(false); return; }
+      client.signPath('/api/camera_proxy/' + eid, 60, function (err, url) {
+        if (mySeq !== cameraRefreshSeq) { onComplete(false); return; }
+        if (err || !url) {
+          markFinalFailure();
+          return;
+        }
+        loadUrl(url, 6500, false, null);
+      });
+    }
+
     function loadFromHa() {
+      if (mySeq !== cameraRefreshSeq) { onComplete(false); return; }
       var st = client.states[eid];
       var ep = st && st.attributes ? st.attributes.entity_picture : null;
       if (ep && ep.indexOf('/') === 0) {
         var sep = ep.indexOf('?') === -1 ? '?' : '&';
-        loadUrl(client.haUrl + ep + sep + 'time=' + nowTs, null);
+        // If HA entity_picture fails (e.g. rotated access_token 403), retry once via signed URL
+        loadUrl(client.haUrl + ep + sep + 'time=' + nowTs, 6500, false, loadViaSignedPath);
       } else {
-        client.signPath('/api/camera_proxy/' + eid, 60, function (err, url) {
-          if (err || !url) {
-            if (ph && img.style.visibility === 'hidden') { ph.textContent = 'Unavailable'; }
-            onComplete();
-            return;
-          }
-          loadUrl(url, null);
-        });
+        loadViaSignedPath();
       }
     }
 
-    if (!demoMode && config.go2rtcUrl && isSafeUrl(config.go2rtcUrl)) {
+    if (canUseGo2rtcForSnapshot(eid)) {
       var slug = eid.replace(/^camera\./, '');
       var g2Url = config.go2rtcUrl + '/api/frame.jpeg?src=' + encodeURIComponent(slug) + '&t=' + nowTs;
-      loadUrl(g2Url, loadFromHa);
+      loadUrl(g2Url, 2500, true, function () {
+        // Put failing go2rtc snapshot stream on 5-min backoff so future cycles hit HA in 0ms
+        var failNow = new Date().getTime();
+        cameraGo2rtcBackoff[eid] = failNow + 300000;
+        delete cameraFastGo2rtc[eid];
+        go2rtcConsecFailCount++;
+        if (go2rtcConsecFailCount >= 3) {
+          go2rtcSnapDisabledUntil = failNow + 180000;
+        }
+        loadFromHa();
+      });
     } else {
       loadFromHa();
     }
   }
 
-  // Continuous rolling parallel refresher for Cameras screen:
-  // Keeps 4 parallel workers (with go2rtc) or 2 parallel workers (HA fallback)
-  // sequentially cycling through all visible cameras so every camera stays as fresh as possible.
-  function startContinuousCameraRefresh() {
-    if (!client || !client.connected || reorderMode || document.hidden || activeCameraIndex !== -1) { return; }
-    var mySeq = ++cameraRefreshSeq;
-    var hasGo2rtc = !!(config.go2rtcUrl && isSafeUrl(config.go2rtcUrl));
-    var maxWorkers = hasGo2rtc ? 4 : 2;
-    var pauseBetweenMs = hasGo2rtc ? 180 : 500;
-    var cursor = 0;
-    var inFlightMap = {};
-
-    function getVisibleIndices() {
-      var vis = [];
-      for (var i = 0; i < cameraEntityIds.length; i++) {
-        if (isCardInViewport(i)) { vis.push(i); }
-      }
-      return vis;
-    }
-
-    function pickNextVisibleIdx() {
-      var vis = getVisibleIndices();
-      if (vis.length === 0) { return -1; }
-      var now = new Date().getTime();
-      for (var tries = 0; tries < vis.length; tries++) {
-        var candidate = vis[cursor % vis.length];
-        cursor = (cursor + 1) % vis.length;
-        var cid = cameraEntityIds[candidate];
-        if (!inFlightMap[candidate] && (!cameraFailCooldown[cid] || now >= cameraFailCooldown[cid])) {
-          return candidate;
-        }
-      }
-      return -1;
-    }
-
-    function runWorker() {
-      if (mySeq !== cameraRefreshSeq || activeTab !== 'cameras' || activeCameraIndex !== -1 || reorderMode || document.hidden) {
-        return;
-      }
-      var idx = pickNextVisibleIdx();
-      if (idx === -1) {
-        setTimeout(runWorker, 350);
-        return;
-      }
-      inFlightMap[idx] = true;
-      loadSingleCameraSnapshot(idx, cameraEntityIds[idx], mySeq, function () {
-        delete inFlightMap[idx];
-        if (mySeq === cameraRefreshSeq && activeTab === 'cameras' && activeCameraIndex === -1 && !reorderMode && !document.hidden) {
-          setTimeout(runWorker, pauseBetweenMs);
-        }
-      });
-    }
-
-    var visCount = getVisibleIndices().length;
-    var workers = Math.min(maxWorkers, Math.max(1, visCount));
-    for (var w = 0; w < workers; w++) {
-      // Stagger worker starts by 90ms so frames update smoothly in sequence rather than all at once
-      (function (delay) {
-        setTimeout(runWorker, delay);
-      })(w * 90);
-    }
+  function getFocusedCameraIndex() {
+    var cur = TVNav.getCurrent();
+    if (!cur || !cur.getAttribute) { return -1; }
+    var attr = cur.getAttribute('data-cam-index');
+    if (attr === null || attr === '') { return -1; }
+    var n = parseInt(attr, 10);
+    return isNaN(n) ? -1 : n;
   }
 
-  // Single-pass visible thumbnail refresher (used on Home overview tab)
-  function refreshCameraThumbnails() {
-    if (!client || !client.connected || reorderMode || document.hidden) { return; }
-    var mySeq = ++cameraRefreshSeq;
-    var queue = [];
+  // Picks the highest-priority visible camera needing a snapshot without any DOM/layout reads:
+  // 1) Visible cameras with no cached frame yet (focused first)
+  // 2) Forced one-shot refresh (Refresh button)
+  // 3) Currently focused camera (slightly fresher cadence)
+  // 4) Stalest visible camera overdue past config.cameraRefreshMs
+  function pickNextCameraCandidate(now, refreshInterval) {
+    var vis = cachedVisibleCamIndices;
+    if (!vis || vis.length === 0) { return { idx: -1, cold: false, nextDueIn: 1500 }; }
+    var focusedIdx = getFocusedCameraIndex();
 
-    for (var i = 0; i < cameraEntityIds.length; i++) {
-      if (isCardInViewport(i)) {
-        queue.push({ idx: i, eid: cameraEntityIds[i] });
+    // Pass 1: Cold visible cameras (no cached thumbnail yet) or explicit Refresh click
+    var coldCandidate = -1;
+    for (var i = 0; i < vis.length; i++) {
+      var idx = vis[i];
+      var eid = cameraEntityIds[idx];
+      if (!eid || cameraInFlightMap[idx]) { continue; }
+      if (cameraFailCooldown[eid] && now < cameraFailCooldown[eid]) { continue; }
+      if (!cameraThumbCache[eid] || cameraForceOnceMap[eid]) {
+        if (idx === focusedIdx) { return { idx: idx, cold: true, nextDueIn: 0 }; }
+        if (coldCandidate === -1) { coldCandidate = idx; }
       }
     }
-    if (queue.length === 0) { return; }
+    if (coldCandidate !== -1) {
+      return { idx: coldCandidate, cold: true, nextDueIn: 0 };
+    }
 
-    var inFlight = 0;
-    var hasGo2rtc = !!(config.go2rtcUrl && isSafeUrl(config.go2rtcUrl));
-    var MAX_CONCURRENT = hasGo2rtc ? 3 : 2;
-    cameraThumbInFlight = true;
+    // If paused or manual mode, stay completely idle once all visible cards have a frame
+    if (cameraRefreshPaused || refreshInterval <= 0) {
+      return { idx: -1, cold: false, nextDueIn: 0 };
+    }
 
-    function nextItem() {
-      if (mySeq !== cameraRefreshSeq || activeCameraIndex !== -1 || reorderMode || document.hidden) {
-        cameraThumbInFlight = false;
+    // Pass 2: Steady-state refresh respecting refreshInterval (focused camera gets 65% cadence)
+    var bestIdx = -1;
+    var bestOverdue = -1;
+    var minWait = 2000;
+    for (var j = 0; j < vis.length; j++) {
+      var jIdx = vis[j];
+      var jEid = cameraEntityIds[jIdx];
+      if (!jEid || cameraInFlightMap[jIdx]) { continue; }
+      if (cameraFailCooldown[jEid] && now < cameraFailCooldown[jEid]) {
+        var cdWait = cameraFailCooldown[jEid] - now;
+        if (cdWait < minWait) { minWait = cdWait; }
+        continue;
+      }
+      var lastTs = cameraLastLoadedAt[jEid] || (cameraThumbCache[jEid] ? cameraThumbCache[jEid].ts : 0);
+      var targetAge = (jIdx === focusedIdx) ? Math.max(3000, Math.round(refreshInterval * 0.65)) : refreshInterval;
+      var age = now - lastTs;
+      if (age >= targetAge) {
+        var overdue = age - targetAge + (jIdx === focusedIdx ? 100000 : 0);
+        if (overdue > bestOverdue) {
+          bestOverdue = overdue;
+          bestIdx = jIdx;
+        }
+      } else {
+        var rem = targetAge - age;
+        if (rem < minWait) { minWait = rem; }
+      }
+    }
+
+    if (bestIdx !== -1) {
+      return { idx: bestIdx, cold: false, nextDueIn: 0 };
+    }
+    return { idx: -1, cold: false, nextDueIn: Math.max(400, Math.min(2000, minWait)) };
+  }
+
+  function scheduleCameraTick(delayMs) {
+    if (cameraRefreshTimer) {
+      clearTimeout(cameraRefreshTimer);
+      cameraRefreshTimer = null;
+    }
+    var mySeq = cameraRefreshSeq;
+    cameraRefreshTimer = setTimeout(function () {
+      cameraRefreshTimer = null;
+      runSmartCameraTick(mySeq);
+    }, delayMs);
+  }
+
+  function runSmartCameraTick(mySeq) {
+    if (mySeq !== cameraRefreshSeq || !client || !client.connected || reorderMode || document.hidden || activeCameraIndex !== -1) {
+      return;
+    }
+    if (activeTab !== 'cameras' && activeTab !== 'home' && activeTab !== 'rooms') {
+      return;
+    }
+
+    var now = new Date().getTime();
+    var refreshInterval = (config.cameraRefreshMs && config.cameraRefreshMs > 0)
+      ? Math.max(3000, config.cameraRefreshMs)
+      : 0;
+
+    var pick = pickNextCameraCandidate(now, refreshInterval);
+    if (pick.idx === -1) {
+      if (pick.nextDueIn > 0) {
+        scheduleCameraTick(pick.nextDueIn);
+      }
+      return;
+    }
+
+    // Always yield to active remote / Magic Remote / scroll input so navigation stays instant!
+    // Cold-load (blank card) uses a short 180ms yield so opening the Cameras tab populates promptly;
+    // steady-state refreshes yield a full 650ms so scrolling and D-Pad browsing never hitch.
+    var sinceInput = now - lastUserInteractionAt;
+    var yieldWindow = pick.cold ? 180 : 650;
+    if (sinceInput < yieldWindow) {
+      scheduleCameraTick(Math.max(100, yieldWindow + 30 - sinceInput));
+      return;
+    }
+
+    var eid = cameraEntityIds[pick.idx];
+    // Concurrency budget: cap at 2 overlapping network fetches (leaving 4 of 6 HTTP/1.1 sockets free
+    // for instant fullscreen video and HA commands), while lastCamPaintAt serializes canvas blits!
+    var maxConcurrent = 2;
+    if (cameraActiveWorkers >= maxConcurrent) {
+      return;
+    }
+
+    cameraActiveWorkers++;
+    cameraInFlightMap[pick.idx] = true;
+
+    loadSingleCameraSnapshot(pick.idx, eid, mySeq, function (ok) {
+      delete cameraInFlightMap[pick.idx];
+      cameraActiveWorkers = Math.max(0, cameraActiveWorkers - 1);
+      if (mySeq !== cameraRefreshSeq || reorderMode || document.hidden || activeCameraIndex !== -1) {
         return;
       }
       if (activeTab !== 'cameras' && activeTab !== 'home' && activeTab !== 'rooms') {
-        cameraThumbInFlight = false;
         return;
       }
-      while (inFlight < MAX_CONCURRENT && queue.length > 0) {
-        var job = queue.shift();
-        inFlight++;
-        loadSingleCameraSnapshot(job.idx, job.eid, mySeq, function () {
-          inFlight--;
-          nextItem();
-        });
-      }
-      if (inFlight === 0 && queue.length === 0) {
-        cameraThumbInFlight = false;
-      }
-    }
+      // Give the browser main thread / GC generous breathing room between full-res JPEG decodes
+      var cooldownMs = cameraFastGo2rtc[eid] ? 160 : (ok ? 240 : 180);
+      scheduleCameraTick(cooldownMs);
+    });
 
-    nextItem();
+    // Stagger launching the 2nd worker by 220ms so completions arrive smoothly one at a time
+    if (cameraActiveWorkers < maxConcurrent) {
+      scheduleCameraTick(220);
+    }
+  }
+
+  function startSmartCameraScheduler() {
+    if (!client || !client.connected || reorderMode || document.hidden || activeCameraIndex !== -1) { return; }
+    var mySeq = ++cameraRefreshSeq;
+    cameraActiveWorkers = 0;
+    cameraInFlightMap = {};
+    if (cameraAgeTimer) { clearInterval(cameraAgeTimer); }
+    cameraAgeTimer = setInterval(updateVisibleCameraAgeBadges, 3000);
+    scheduleCameraTick(60);
+    // Keep reference to mySeq via cameraRefreshSeq (already incremented above)
+    void mySeq;
   }
 
   function openCameraModal(index) {
@@ -7652,10 +8217,12 @@
     }
 
     var camSlug = eid.replace(/^camera\./, '');
+    var hasSdInGo2rtc = canUseGo2rtcForStream(camSlug);
+    var hasHdInGo2rtc = canUseGo2rtcForStream(camSlug + '_hd');
 
     if (cameraStreamMode === 'mjpeg') {
-      // Live SD: prefer go2rtc MP4 with audio, then pure H.264 video-only MP4 (works even if TV rejects audio track or camera has no mic), then HA MJPEG
-      if (config.go2rtcUrl) {
+      // Live SD: use go2rtc MP4 only if this camera exists in go2rtc, otherwise jump straight to HA stream
+      if (hasSdInGo2rtc) {
         var sdMp4Url = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug);
         var sdVideoOnlyUrl = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug) + '&video=h264';
         playDirectMp4(sdMp4Url, 'LIVE SD', function (r1) {
@@ -7670,18 +8237,29 @@
       return;
     }
 
-    // Live HD: prefer go2rtc HD MP4 (with audio -> video-only -> SD video-only), then HA MJPEG
-    if (config.go2rtcUrl) {
+    // Live HD: prefer go2rtc HD MP4 only if stream exists in go2rtc; skip dead retries for unconfigured cameras
+    if (hasHdInGo2rtc) {
       var hdMp4Url = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug + '_hd');
       var hdVideoOnlyUrl = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug + '_hd') + '&video=h264&video=h265';
       var sdFallbackUrl = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug) + '&video=h264';
       playDirectMp4(hdMp4Url, 'LIVE HD', function (r1) {
         playDirectMp4(hdVideoOnlyUrl, 'LIVE HD', function (r2) {
-          playDirectMp4(sdFallbackUrl, 'LIVE SD', function (r3) {
+          if (hasSdInGo2rtc) {
+            playDirectMp4(sdFallbackUrl, 'LIVE SD', function () {
+              showToast('Live HD (' + r1 + ') \u2014 using HA stream', 5000);
+              startLowResMjpegStream();
+            });
+          } else {
             showToast('Live HD (' + r1 + ') \u2014 using HA stream', 5000);
             startLowResMjpegStream();
-          });
+          }
         });
+      });
+      return;
+    } else if (hasSdInGo2rtc) {
+      var sdOnlyUrl = config.go2rtcUrl + '/api/stream.mp4?src=' + encodeURIComponent(camSlug);
+      playDirectMp4(sdOnlyUrl, 'LIVE SD', function () {
+        startLowResMjpegStream();
       });
       return;
     }
@@ -7722,8 +8300,8 @@
     } else {
       TVNav.ensureFocus();
     }
-    if ((activeTab === 'cameras' || activeTab === 'home') && !reorderMode && cameraEntityIds.length > 0) {
-      startCameraGridLoop();
+    if ((activeTab === 'cameras' || activeTab === 'home' || activeTab === 'rooms') && !reorderMode && cameraEntityIds.length > 0) {
+      startCameraGridLoop(false);
     }
   }
 
@@ -8874,8 +9452,17 @@
           '<div class="form-help">Leave blank to stream directly from Home Assistant with automatic fallback.</div>' +
         '</div>' +
         '<div class="form-group">' +
-          '<label class="form-label" for="cfg-refresh">Camera Snapshot Refresh (ms)</label>' +
-          '<input id="cfg-refresh" class="form-input focusable" data-focus-id="cfg-refresh" type="text" value="' + escapeHtml(config.cameraRefreshMs) + '">' +
+          '<label class="form-label">Camera Grid Auto-Refresh Interval</label>' +
+          '<div class="level-row">' +
+            '<button class="level-btn cam-ref-opt focusable' + (config.cameraRefreshMs === 3000 ? ' active' : '') + '" data-focus-id="cfg-ref-3000" data-cam-ref="3000">3 sec</button>' +
+            '<button class="level-btn cam-ref-opt focusable' + (config.cameraRefreshMs === 5000 ? ' active' : '') + '" data-focus-id="cfg-ref-5000" data-cam-ref="5000">5 sec</button>' +
+            '<button class="level-btn cam-ref-opt focusable' + (config.cameraRefreshMs === 8000 ? ' active' : '') + '" data-focus-id="cfg-ref-8000" data-cam-ref="8000">8 sec</button>' +
+            '<button class="level-btn cam-ref-opt focusable' + (config.cameraRefreshMs === 12000 ? ' active' : '') + '" data-focus-id="cfg-ref-12000" data-cam-ref="12000">12 sec</button>' +
+            '<button class="level-btn cam-ref-opt focusable' + (config.cameraRefreshMs === 20000 ? ' active' : '') + '" data-focus-id="cfg-ref-20000" data-cam-ref="20000">20 sec</button>' +
+            '<button class="level-btn cam-ref-opt focusable' + (config.cameraRefreshMs === 30000 ? ' active' : '') + '" data-focus-id="cfg-ref-30000" data-cam-ref="30000">30 sec</button>' +
+            '<button class="level-btn cam-ref-opt focusable' + (config.cameraRefreshMs === 0 ? ' active' : '') + '" data-focus-id="cfg-ref-0" data-cam-ref="0">Manual</button>' +
+          '</div>' +
+          '<div class="form-help">Controls how often each visible camera updates in the wall view (8–12s recommended for 10+ cameras).</div>' +
         '</div>' +
         '<div class="form-group">' +
           '<label class="form-label">Auto-Ambient Mode on Idle</label>' +
@@ -9175,12 +9762,32 @@
       };
     }
 
+    var camRefOpts = bodyEl.querySelectorAll('.cam-ref-opt');
+    for (var cro = 0; cro < camRefOpts.length; cro++) {
+      camRefOpts[cro].onclick = function () {
+        var ms = parseInt(this.getAttribute('data-cam-ref'), 10);
+        if (isNaN(ms) || ms < 0) { ms = 8000; }
+        config.cameraRefreshMs = ms;
+        saveConfig(config);
+        showToast(ms === 0 ? 'Camera grid refresh: Manual' : ('Camera grid refresh: every ' + Math.round(ms / 1000) + 's'));
+        renderCurrentTab(true);
+      };
+    }
+
     document.getElementById('cfg-save-btn').onclick = function () {
       var g2 = document.getElementById('cfg-go2rtc').value.trim().replace(/\/+$/, '');
-      var ref = parseInt(document.getElementById('cfg-refresh').value, 10) || 12000;
       if (g2 && !isSafeUrl(g2)) {
         showToast('go2rtc URL must start with http:// or https://');
         return;
+      }
+      if (g2 !== config.go2rtcUrl) {
+        go2rtcCatalogUrl = '';
+        go2rtcKnownStreams = null;
+        go2rtcStreamsFetchedAt = 0;
+        go2rtcSnapDisabledUntil = 0;
+        go2rtcConsecFailCount = 0;
+        cameraGo2rtcBackoff = {};
+        cameraFastGo2rtc = {};
       }
       saveConfig({
         haUrl: config.haUrl,
@@ -9191,7 +9798,7 @@
         authMethod: config.authMethod,
         go2rtcUrl: g2,
         defaultArea: config.defaultArea,
-        cameraRefreshMs: Math.max(5000, ref),
+        cameraRefreshMs: config.cameraRefreshMs,
         ambientIdleEnabled: config.ambientIdleEnabled !== false,
         ambientIdleMin: config.ambientIdleMin || 5,
         ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
@@ -9210,7 +9817,6 @@
         var url = document.getElementById('cfg-url').value.trim().replace(/\/+$/, '');
         var token = document.getElementById('cfg-token').value.trim();
         var g2 = document.getElementById('cfg-go2rtc').value.trim().replace(/\/+$/, '');
-        var ref = parseInt(document.getElementById('cfg-refresh').value, 10) || 12000;
         if (!url || !isSafeUrl(url)) {
           showToast('Home Assistant URL must start with http:// or https://');
           return;
@@ -9221,6 +9827,7 @@
         }
         stopPairingSession();
         showConnectWizard = false;
+        clearCameraCaches();
         saveConfig({
           haUrl: url,
           haToken: token,
@@ -9230,7 +9837,7 @@
           authMethod: 'token',
           go2rtcUrl: g2,
           defaultArea: config.defaultArea,
-          cameraRefreshMs: Math.max(5000, ref),
+          cameraRefreshMs: config.cameraRefreshMs,
           ambientIdleEnabled: config.ambientIdleEnabled !== false,
           ambientIdleMin: config.ambientIdleMin || 5,
           ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
@@ -9243,6 +9850,7 @@
 
     document.getElementById('cfg-clear-btn').onclick = function () {
       stopPairingSession();
+      clearCameraCaches();
       try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
       config = loadConfig();
       showConnectWizard = !config.haToken && !config.refreshToken;
@@ -9377,8 +9985,7 @@
     stopPairingSession();
     demoMode = true;
     showConnectWizard = false;
-    cameraThumbCache = {};
-    cameraFailCooldown = {};
+    clearCameraCaches();
     showToast('Demo Mode active \u2014 all controls are interactive');
     startClient();
     switchTab('home');
@@ -9386,8 +9993,7 @@
 
   function exitDemoMode() {
     demoMode = false;
-    cameraThumbCache = {};
-    cameraFailCooldown = {};
+    clearCameraCaches();
     showConnectWizard = !config.haToken && !config.refreshToken;
     showToast('Exited Demo Mode');
     startClient();
@@ -9618,6 +10224,7 @@
       if (kc === 1536 || kc === 1537 || kc === 0 || kc === 229) {
         return;
       }
+      markUserInteraction();
       resetAmbientIdleTimer();
     }, true);
 
@@ -9632,12 +10239,15 @@
       }
     }, false);
     document.addEventListener('mousedown', function () {
+      markUserInteraction();
       if (!ambientActive) { resetAmbientIdleTimer(); }
     }, true);
     document.addEventListener('wheel', function () {
+      markUserInteraction();
       if (!ambientActive) { resetAmbientIdleTimer(); }
     }, true);
     document.addEventListener('touchstart', function () {
+      markUserInteraction();
       if (!ambientActive) { resetAmbientIdleTimer(); }
     }, true);
 
@@ -9819,17 +10429,13 @@
       loadActiveCameraStream();
     };
 
-    // Debounced scroll listener: immediately refresh newly visible camera cards when scrolling
+    // Lightweight scroll listener: updates visible camera index cache after scroll settles
+    // WITHOUT aborting or restarting in-flight workers during scroll.
     var scrollEl = document.getElementById('content-scroll');
     if (scrollEl) {
       scrollEl.addEventListener('scroll', function () {
-        if ((activeTab !== 'cameras' && activeTab !== 'home' && activeTab !== 'rooms') || activeCameraIndex !== -1 || reorderMode) {
-          return;
-        }
-        if (cameraScrollDebounce) { clearTimeout(cameraScrollDebounce); }
-        cameraScrollDebounce = setTimeout(function () {
-          startCameraGridLoop();
-        }, 200);
+        markUserInteraction();
+        scheduleVisibleCameraRecalc();
       }, false);
     }
 
