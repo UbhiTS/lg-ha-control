@@ -156,13 +156,62 @@
     }
   }
 
+  function normalizeBaseUrl(u) {
+    return (typeof u === 'string') ? u.replace(/^\s+|\s+$/g, '').replace(/\/+$/, '') : '';
+  }
+
+  function urlMatchesAny(u, list) {
+    var target = normalizeBaseUrl(u).toLowerCase();
+    if (!target || !list || !list.length) { return false; }
+    for (var i = 0; i < list.length; i++) {
+      if (normalizeBaseUrl(list[i]).toLowerCase() === target) { return true; }
+    }
+    return false;
+  }
+
   function loadConfig() {
     var def = global.HA_DEFAULT_CONFIG || {};
     var saved = {};
+    var hasSaved = false;
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) { saved = JSON.parse(raw); }
+      if (raw) {
+        saved = JSON.parse(raw) || {};
+        hasSaved = true;
+      }
     } catch (e) {}
+
+    var defHa = normalizeBaseUrl(def.haUrl);
+    var defG2 = normalizeBaseUrl(def.go2rtcUrl);
+    var defVer = (def.configVersion !== undefined && def.configVersion !== null) ? String(def.configVersion) : '';
+    var prevDef = (saved.appliedDefaults && typeof saved.appliedDefaults === 'object') ? saved.appliedDefaults : {};
+    var prevDefHa = normalizeBaseUrl(prevDef.haUrl);
+    var prevDefG2 = normalizeBaseUrl(prevDef.go2rtcUrl);
+    var prevDefVer = (prevDef.configVersion !== undefined && prevDef.configVersion !== null) ? String(prevDef.configVersion) : '';
+
+    var savedHa = normalizeBaseUrl(saved.haUrl);
+    var haUrl = savedHa || defHa || 'http://homeassistant.local:8123';
+    var migratedHa = false;
+    if (defHa && savedHa && savedHa !== defHa) {
+      if (urlMatchesAny(savedHa, def.migrateHaUrls) ||
+          (prevDefHa && savedHa === prevDefHa && defHa !== prevDefHa) ||
+          (defVer && defVer !== prevDefVer && !saved.userSetHa)) {
+        haUrl = defHa;
+        migratedHa = true;
+      }
+    }
+
+    var savedG2 = normalizeBaseUrl(saved.go2rtcUrl);
+    var go2rtcUrl = (saved.go2rtcUrl !== undefined ? savedG2 : defG2);
+    var migratedG2 = false;
+    if (defG2 && saved.go2rtcUrl !== undefined && savedG2 !== defG2) {
+      if (urlMatchesAny(savedG2, def.migrateGo2rtcUrls) ||
+          (prevDefG2 && savedG2 === prevDefG2 && defG2 !== prevDefG2) ||
+          (defVer && defVer !== prevDefVer && !saved.userSetGo2rtc)) {
+        go2rtcUrl = defG2;
+        migratedG2 = true;
+      }
+    }
 
     var rawRefresh = (saved.cameraRefreshMs !== undefined && saved.cameraRefreshMs !== null && saved.cameraRefreshMs !== '')
       ? parseInt(saved.cameraRefreshMs, 10)
@@ -172,31 +221,76 @@
     if (isNaN(rawRefresh) || rawRefresh < 0) { rawRefresh = 8000; }
     if (rawRefresh > 0 && rawRefresh < 3000) { rawRefresh = 3000; }
 
-    return {
-      haUrl: saved.haUrl || def.haUrl || 'http://homeassistant.local:8123',
+    var nextApplied = {
+      configVersion: defVer || prevDefVer,
+      haUrl: defHa || prevDefHa,
+      go2rtcUrl: defG2 || prevDefG2
+    };
+    var cfg = {
+      haUrl: haUrl,
       haToken: saved.haToken !== undefined ? saved.haToken : (def.haToken || ''),
       refreshToken: saved.refreshToken || '',
       clientId: saved.clientId || 'http://lg-ha-control.local/',
       tokenExpiresAt: saved.tokenExpiresAt || 0,
       authMethod: saved.authMethod || (saved.refreshToken ? 'oauth' : 'token'),
-      go2rtcUrl: (saved.go2rtcUrl !== undefined ? saved.go2rtcUrl : (def.go2rtcUrl || '')).replace(/\/+$/, ''),
+      go2rtcUrl: go2rtcUrl,
       defaultArea: (saved.defaultArea || def.defaultArea || 'living room').toLowerCase(),
       cameraRefreshMs: rawRefresh,
       ambientIdleEnabled: saved.ambientIdleEnabled !== undefined ? !!saved.ambientIdleEnabled : true,
       ambientIdleMin: (saved.ambientIdleMin && parseInt(saved.ambientIdleMin, 10) > 0) ? parseInt(saved.ambientIdleMin, 10) : 5,
-      ambientSlideSec: saved.ambientSlideSec !== undefined ? (parseInt(saved.ambientSlideSec, 10) || 0) : 10
+      ambientSlideSec: saved.ambientSlideSec !== undefined ? (parseInt(saved.ambientSlideSec, 10) || 0) : 10,
+      userSetHa: migratedHa ? false : !!saved.userSetHa,
+      userSetGo2rtc: migratedG2 ? false : !!saved.userSetGo2rtc,
+      appliedDefaults: nextApplied
     };
+
+    var defaultsChanged = (nextApplied.configVersion !== prevDefVer) || (nextApplied.haUrl !== prevDefHa) || (nextApplied.go2rtcUrl !== prevDefG2);
+    if (hasSaved && (migratedHa || migratedG2 || defaultsChanged)) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg)); } catch (e) {}
+    }
+    if (migratedG2) {
+      try {
+        if (localStorage.getItem(CAM_MODE_STORAGE_KEY) === 'fullres') {
+          localStorage.setItem(CAM_MODE_STORAGE_KEY, 'hls');
+        }
+      } catch (e) {}
+    }
+    return cfg;
   }
 
   function loadCustomOrders() {
+    var parsed = {};
     try {
       var raw = localStorage.getItem(ORDER_STORAGE_KEY);
       if (raw) {
-        var parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') { return parsed; }
+        var obj = JSON.parse(raw);
+        if (obj && typeof obj === 'object') { parsed = obj; }
       }
     } catch (e) {}
-    return {};
+    var renames = (global.HA_DEFAULT_CONFIG && global.HA_DEFAULT_CONFIG.entityRenames) ? global.HA_DEFAULT_CONFIG.entityRenames : null;
+    if (renames) {
+      var changed = false;
+      for (var cat in parsed) {
+        if (!parsed.hasOwnProperty(cat) || !parsed[cat] || !parsed[cat].length) { continue; }
+        var src = parsed[cat];
+        var next = [];
+        var seen = {};
+        for (var i = 0; i < src.length; i++) {
+          var id = src[i];
+          var mapped = renames.hasOwnProperty(id) ? renames[id] : id;
+          if (mapped !== id) { changed = true; }
+          if (mapped && !seen[mapped]) {
+            seen[mapped] = true;
+            next.push(mapped);
+          }
+        }
+        parsed[cat] = next;
+      }
+      if (changed) {
+        try { localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(parsed)); } catch (e) {}
+      }
+    }
+    return parsed;
   }
 
   function saveCustomOrders() {
@@ -263,6 +357,17 @@
   }
 
   function saveConfig(newCfg) {
+    if (config) {
+      if (newCfg.appliedDefaults === undefined && config.appliedDefaults) {
+        newCfg.appliedDefaults = config.appliedDefaults;
+      }
+      if (newCfg.userSetHa === undefined) {
+        newCfg.userSetHa = !!config.userSetHa;
+      }
+      if (newCfg.userSetGo2rtc === undefined) {
+        newCfg.userSetGo2rtc = !!config.userSetGo2rtc;
+      }
+    }
     config = newCfg;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
@@ -270,14 +375,30 @@
   }
 
   function loadFavorites() {
+    var parsed = {};
     try {
       var raw = localStorage.getItem(FAV_STORAGE_KEY);
       if (raw) {
-        var parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') { return parsed; }
+        var obj = JSON.parse(raw);
+        if (obj && typeof obj === 'object') { parsed = obj; }
       }
     } catch (e) {}
-    return {};
+    var renames = (global.HA_DEFAULT_CONFIG && global.HA_DEFAULT_CONFIG.entityRenames) ? global.HA_DEFAULT_CONFIG.entityRenames : null;
+    if (renames) {
+      var changed = false;
+      for (var oldId in renames) {
+        if (renames.hasOwnProperty(oldId) && parsed[oldId]) {
+          var newId = renames[oldId];
+          delete parsed[oldId];
+          if (newId) { parsed[newId] = true; }
+          changed = true;
+        }
+      }
+      if (changed) {
+        try { localStorage.setItem(FAV_STORAGE_KEY, JSON.stringify(parsed)); } catch (e) {}
+      }
+    }
+    return parsed;
   }
 
   function saveFavorites() {
@@ -7328,6 +7449,43 @@
     }
   }
 
+  function probeGo2rtcStreamsUrl(baseUrl, cb) {
+    try {
+      var xhr = new XMLHttpRequest();
+      var finished = false;
+      var guard = setTimeout(function () {
+        if (!finished) {
+          finished = true;
+          try { xhr.abort(); } catch (e) {}
+          cb(false, null);
+        }
+      }, 2500);
+      xhr.open('GET', baseUrl + '/api/streams', true);
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState !== 4 || finished) { return; }
+        finished = true;
+        clearTimeout(guard);
+        if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+          try {
+            var parsed = JSON.parse(xhr.responseText);
+            if (parsed && typeof parsed === 'object') {
+              var map = {};
+              for (var sName in parsed) {
+                if (parsed.hasOwnProperty(sName)) { map[sName] = true; }
+              }
+              cb(true, map);
+              return;
+            }
+          } catch (e) {}
+        }
+        cb(false, null);
+      };
+      xhr.send();
+    } catch (e) {
+      cb(false, null);
+    }
+  }
+
   function ensureGo2rtcStreamCatalog(onDone) {
     if (demoMode || !config.go2rtcUrl || !isSafeUrl(config.go2rtcUrl)) {
       if (onDone) { onDone(); }
@@ -7352,44 +7510,44 @@
       return;
     }
     go2rtcStreamsFetching = true;
-    try {
-      var xhr = new XMLHttpRequest();
-      var finished = false;
-      var guard = setTimeout(function () {
-        if (!finished) {
-          finished = true;
-          go2rtcStreamsFetching = false;
-          go2rtcStreamsFetchedAt = new Date().getTime();
-          try { xhr.abort(); } catch (e) {}
-          if (onDone) { onDone(); }
-        }
-      }, 2500);
-      xhr.open('GET', config.go2rtcUrl + '/api/streams', true);
-      xhr.onreadystatechange = function () {
-        if (xhr.readyState !== 4 || finished) { return; }
-        finished = true;
-        clearTimeout(guard);
+    var activeUrl = config.go2rtcUrl;
+    probeGo2rtcStreamsUrl(activeUrl, function (ok, map) {
+      if (ok && map) {
         go2rtcStreamsFetching = false;
         go2rtcStreamsFetchedAt = new Date().getTime();
-        if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
-          try {
-            var parsed = JSON.parse(xhr.responseText);
-            if (parsed && typeof parsed === 'object') {
-              var map = {};
-              for (var sName in parsed) {
-                if (parsed.hasOwnProperty(sName)) { map[sName] = true; }
-              }
-              go2rtcKnownStreams = map;
-            }
-          } catch (e) {}
-        }
+        go2rtcKnownStreams = map;
         if (onDone) { onDone(); }
-      };
-      xhr.send();
-    } catch (e) {
+        return;
+      }
+      // Self-heal: if saved go2rtcUrl is unreachable, test baked-in default go2rtcUrl (non-store builds)
+      var defG2 = normalizeBaseUrl((global.HA_DEFAULT_CONFIG || {}).go2rtcUrl);
+      if (defG2 && isSafeUrl(defG2) && defG2 !== activeUrl) {
+        probeGo2rtcStreamsUrl(defG2, function (okDef, defMap) {
+          go2rtcStreamsFetching = false;
+          go2rtcStreamsFetchedAt = new Date().getTime();
+          if (okDef && defMap) {
+            config.go2rtcUrl = defG2;
+            config.userSetGo2rtc = false;
+            saveConfig(config);
+            go2rtcCatalogUrl = defG2;
+            go2rtcKnownStreams = defMap;
+            go2rtcConsecFailCount = 0;
+            go2rtcSnapDisabledUntil = 0;
+            cameraGo2rtcBackoff = {};
+            cameraFastGo2rtc = {};
+            if (cameraStreamMode === 'fullres') {
+              saveCameraMode('hls');
+            }
+            showToast('Updated go2rtc server URL', 3500);
+          }
+          if (onDone) { onDone(); }
+        });
+        return;
+      }
       go2rtcStreamsFetching = false;
+      go2rtcStreamsFetchedAt = new Date().getTime();
       if (onDone) { onDone(); }
-    }
+    });
   }
 
   function canUseGo2rtcForStream(streamName) {
@@ -9789,6 +9947,7 @@
         cameraGo2rtcBackoff = {};
         cameraFastGo2rtc = {};
       }
+      var defG2Norm = normalizeBaseUrl((global.HA_DEFAULT_CONFIG || {}).go2rtcUrl);
       saveConfig({
         haUrl: config.haUrl,
         haToken: config.haToken,
@@ -9801,7 +9960,8 @@
         cameraRefreshMs: config.cameraRefreshMs,
         ambientIdleEnabled: config.ambientIdleEnabled !== false,
         ambientIdleMin: config.ambientIdleMin || 5,
-        ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
+        ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10,
+        userSetGo2rtc: !!(g2 && g2 !== defG2Norm)
       });
       showToast('Preferences saved');
     };
@@ -9828,6 +9988,7 @@
         stopPairingSession();
         showConnectWizard = false;
         clearCameraCaches();
+        var defCfgNorm = global.HA_DEFAULT_CONFIG || {};
         saveConfig({
           haUrl: url,
           haToken: token,
@@ -9840,7 +10001,9 @@
           cameraRefreshMs: config.cameraRefreshMs,
           ambientIdleEnabled: config.ambientIdleEnabled !== false,
           ambientIdleMin: config.ambientIdleMin || 5,
-          ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10
+          ambientSlideSec: config.ambientSlideSec !== undefined ? config.ambientSlideSec : 10,
+          userSetHa: !!(url && url !== normalizeBaseUrl(defCfgNorm.haUrl)),
+          userSetGo2rtc: !!(g2 && g2 !== normalizeBaseUrl(defCfgNorm.go2rtcUrl))
         });
         showToast('Connected with access token');
         startClient();
